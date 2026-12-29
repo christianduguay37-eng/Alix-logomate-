@@ -37,7 +37,9 @@ flowchart LR
    - **Boucle d'apprentissage infinie** : `Tour 1 (OUVERT + <CHERCHE>) → Tour 2 (Auto-Distillation 2D + Gravure .mmap 1 coup) → Tour 3 (Raisonnement hors-ligne, croisement horizontal A ↔ B, propagation 2-sauts)`.
 3. **Organe 3 — Organe de Parole & Distillation (`organe3_parole_rwkv7/`, RWKV-7 G1 `2.95 B`, 0 Transformer, état $O(1)$)**
    - Construit sur `fla-hub/rwkv7-2.9B-g1` (Apache 2.0, **0 attention QKV, 0 KV-cache**), calibré par une seule passe LoRA propre (`r=16`, `0.79 %` des paramètres, `3 324` exemples réels sans bruit synthétique) pour parler en **voix Alix 50/50** (français clair + québécois naturel) et exécuter le protocole **ALIX-2D** (Sens C Distiller / Sens D Habiller).
-   - Fusionné (`merge_and_unload`) et exécuté **100 % hors-ligne sur CPU local par notre propre moteur natif C99 AVX2/FMA (`alix_rwkv7_laser.c`, `mmap` instantané, cache d'état $O(1)$ de `21.6 Mo`)** — **zéro `llama.cpp`, zéro `PyTorch`, zéro serveur HTTP externe**.
+   - Fusionné (`merge_and_unload`) et exécuté **100 % hors-ligne en local par notre propre moteur natif C99** — **zéro `llama.cpp`, zéro `PyTorch`, zéro SDK externe, zéro serveur HTTP** :
+     - **Moteur GPU Souverain Hyper-Laser OpenCL v5** ([`alix_rwkv7_laser_gpu.c`](organe3_parole_rwkv7/alix_rwkv7_laser_gpu.c), charge `OpenCL.dll` natif Windows) : **`45.24 tok/s`** soutenus en décodage (`Q4H` `1.85 Go`, `1 000` tokens continus sans throttling), **`241.17 tok/s`** en préfill, cache d'état $O(1)$ GPU→GPU en **`0.31 ms`**, CPU au repos (`0` surchauffe).
+     - **Secours CPU natif AVX2/FMA** ([`alix_rwkv7_laser.c`](organe3_parole_rwkv7/alix_rwkv7_laser.c), **`6` cœurs par défaut** pour discipline thermique) : **`16.3–20.5 tok/s`** en décodage, `6/6` exact.
 
 ---
 
@@ -120,9 +122,24 @@ Moteur forgé en C99 pur ([`organe3_parole_rwkv7/alix_rwkv7_laser.c`](organe3_pa
 | **Empreinte d'état récurrent $O(1)$** | **`21.63 Mo` constants** — cache système bit-exact (`2.8×` moins de prefill à chaque tour, 0 KV-cache) |
 | **Examen Live 7 Tours (`Organe 2 .mmap × Organe 3 Laser C99`)** | Salutation nette (`0` fuite de tour), `<OP_JSON>` en `0.00 s`, auto-distillation `RAM` + `SSD` (`GRAVE_NOUVEAU`), croisement `RAM ↔ SSD` hors-ligne (`PROUVE`, `cross=True`), Règle du Feu `REFUTE` hors-ligne, Anti-Pollution `Rimouski EPHEMERE` (`delta = 0`, `0` collision `Rimosol-1924`) |
 
+### 6. Preuve Live Triptyque GPU Souverain — Hyper-Laser OpenCL C99 v5 sur Intel Arc 140V (`45.24 tok/s` · `0 llama.cpp` · `0 surchauffe`)
+
+Source brute : [`preuves/rapport_laser_gpu_arc140v.json`](preuves/rapport_laser_gpu_arc140v.json)
+
+Moteur GPU forgé en C99 pur ([`organe3_parole_rwkv7/alix_rwkv7_laser_gpu.c`](organe3_parole_rwkv7/alix_rwkv7_laser_gpu.c)) chargeant directement `C:\Windows\System32\OpenCL.dll` sans aucun SDK externe : GEMM 2D tuilé en SLM (`128×64`, `1.43 TFLOPS`), super-fusion `R+K+V+LoRA_down`, `LoRA_up` 4 lignes/subgroup, `LayerNorm+TokenShift` fusionnés (`sub_group_reduce_add`), format compact `Q4H` (`1.85 Go`, `embeddings` + `lm_head` + `LoRAs` en `Q8` exact, 32 couches en 4 bits bloc-32 échelles FP16 via [`convertir_laser_q4h.py`](organe3_parole_rwkv7/convertir_laser_q4h.py)) :
+
+| Indicateur Silicium (`Intel Arc 140V Xe-2` · Lunar Lake) | CPU AVX2 (`6` cœurs) | GPU Hyper-Laser `Q8` (`3.24 Go`) | **GPU Hyper-Laser `Q4H` (`1.85 Go`)** |
+|---|---:|---:|---:|
+| **Parité Mathématique vs PyTorch L4** | **`6 / 6` exact** | **`6 / 6` exact** (`err = 0.269`) | `lm_head` & `LoRAs` `Q8` (FR/QC identique) |
+| **Vitesse Préfill** | `~50 tok/s` | **`226.83 tok/s`** | **`241.17 tok/s`** (seuil `>= 180` PASS) |
+| **Vitesse Décodage soutenu (`1 000` tokens continus)** | `16.32 tok/s` | **`26.91 tok/s`** | **`45.24 tok/s`** (`min 43.61`, `max 46.00`, PASS `>= 35`) |
+| **Dérive thermique sur `1 000` tokens continus** | 6 cœurs plafonnés | — | **`-1.53 %`** (`0` throttling, CPU au repos) |
+| **Cache d'état récurrent $O(1)$ (`20.62 Mo`)** | Copie RAM | **`0.31 ms`** (GPU→GPU) | **`0.31 ms`** (`clEnqueueCopyBuffer`, 0 CPU) |
+| **Triptyque Live 7 Tours (`Organe 2 CPU .mmap × Organe 3 GPU`)** | — | — | `T1..T7` validés à **`45.5–48.1 tok/s`**, `<OP_JSON>` `0.00 s`, `RAM ↔ SSD` `cross=True`, `ephemere_delta = 0` |
+
 ---
 
-## Reproduire en 1 commande (100 % CPU local · 0 GPU · 0 `llama.cpp`)
+## Reproduire en 1 commande (100 % Local · GPU OpenCL ou CPU 6 cœurs · 0 `llama.cpp`)
 
 ### 1. Lancer la suite de 12 épreuves de l'Organe Conceptuel 2D + `.mmap`
 
@@ -133,14 +150,20 @@ python organe2_conceptuel_2d/test_alix_concept_2d.py
 
 Attendu : **`12 / 12 ÉPREUVES PASSÉES À 100 %`** (~2 secondes au total, incluant le stress à `1 012` fiches `.mmap`).
 
-### 2. Compiler le moteur natif Laser C99 et lancer la console souveraine Alix-Logomate
+### 2. Compiler le moteur Hyper-Laser GPU (et secours CPU) et lancer la console souveraine
 
 ```bash
-# Compiler la DLL native C99 AVX2 (1 seconde avec Zig — 0 llama.cpp, 0 PyTorch)
+# 1) Moteur GPU souverain C99 + OpenCL.dll natif (~45 tok/s sur Intel Arc 140V, 0 SDK)
+zig cc -O3 -shared -o organe3_parole_rwkv7/alix_rwkv7_laser_gpu.dll organe3_parole_rwkv7/alix_rwkv7_laser_gpu.c
+
+# 2) Moteur CPU secours C99 AVX2/FMA (6 cœurs par défaut anti-surchauffe)
 zig cc -O3 -mavx2 -mfma -mf16c -shared -o organe3_parole_rwkv7/alix_rwkv7_laser.dll organe3_parole_rwkv7/alix_rwkv7_laser.c
 
-# Ouvrir Alix-Logomate en local (Organe 2 .mmap vivant × Organe 3 Laser C99 en direct, 0 serveur HTTP)
-python organe2_conceptuel_2d/alix_console_locale.py --laser alix_rwkv7_2.9b_q8.laser --vocab rwkv_vocab_v20230424.txt
+# 3) Optionnel : compacter q8.laser (3.24 Go) -> q4h.laser (1.85 Go, Q8 lm_head + LoRAs)
+python organe3_parole_rwkv7/convertir_laser_q4h.py
+
+# 4) Ouvrir Alix-Logomate en local (auto-sélection GPU OpenCL -> secours CPU 6 cœurs, 0 serveur HTTP)
+python organe2_conceptuel_2d/alix_console_locale.py --laser alix_rwkv7_2.9b_q4h.laser --vocab rwkv_vocab_v20230424.txt
 ```
 
 Commandes interactives disponibles : `/trace`, `/mmap`, `/web on|off`, `/valider`, `/bruler`, `/enseigner`.
@@ -172,8 +195,10 @@ alix-logomate/
 │   ├── alix_console_locale.py
 │   ├── memoire_hopfield_mmap.py
 │   └── test_alix_concept_2d.py   # Suite de vérité 12/12
-├── organe3_parole_rwkv7/         # Organe 3 : Moteur Natif Laser C99 AVX2 + RWKV-7 G1 2.9B LoRA
-│   ├── alix_rwkv7_laser.c        # Moteur C99 pur AVX2/FMA + mmap + cache d'état O(1) (0 llama.cpp)
+├── organe3_parole_rwkv7/         # Organe 3 : Moteurs Natifs Hyper-Laser GPU OpenCL & CPU AVX2 + RWKV-7 G1 2.9B LoRA
+│   ├── alix_rwkv7_laser_gpu.c    # Moteur GPU C99 + OpenCL.dll natif (45.2 tok/s Q4H, 241 tok/s prefill, 0 SDK, 0 llama.cpp)
+│   ├── alix_rwkv7_laser.c        # Moteur CPU secours C99 AVX2/FMA + mmap + cache d'état O(1) (6 cœurs par défaut)
+│   ├── convertir_laser_q4h.py    # Compacteur souverain Q8 (3.24 Go) -> Q4H (1.85 Go, Q8 lm_head + LoRAs)
 │   ├── alix_rwkv7_laser_engine.py
 │   ├── rwkv7_tokenizer.py        # Tokenizer World Trie pur Python (65 536 tokens, 0 dépendance)
 │   ├── entrainer_rwkv7_alix_2d.py
@@ -181,12 +206,13 @@ alix-logomate/
 │   └── data/
 │       ├── alix_rwkv7_sft_train.jsonl.gz  (3 324 exemples propres)
 │       └── alix_rwkv7_sft_val.jsonl.gz    (180 exemples)
-├── preuves/                      # Rapports JSON bruts non retouchés (L4 + Lunar Lake C99)
+├── preuves/                      # Rapports JSON bruts non retouchés (L4 + Lunar Lake CPU & GPU Arc 140V)
 │   ├── rapport_duel_ab_v2.json
 │   ├── rapport_duel_ab_v3.json
 │   ├── rapport_organe1_nodal_v5.json
 │   ├── rapport_organe3_rwkv7_2_9B.json
-│   └── rapport_laser_c99_lunar_lake.json
+│   ├── rapport_laser_c99_lunar_lake.json
+│   └── rapport_laser_gpu_arc140v.json
 ├── requirements.txt
 ├── LICENSE                       # Apache-2.0
 └── README.md

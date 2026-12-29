@@ -1,0 +1,284 @@
+{
+  "architecture": "Alix-Logomate Triptyque Souverain (Organe 2 CPU .mmap 2D x Organe 3 GPU Hyper-Laser OpenCL v5)",
+  "zero_transformer": true,
+  "zero_llama_cpp": true,
+  "zero_pytorch_local": true,
+  "timestamp": "2026-12-29 18:32:28",
+  "device": "Intel(R) Arc(TM) 140V GPU (16GB)",
+  "gpu_q8_parity": {
+    "file_gb": 3.24,
+    "open_ms": 2864.4,
+    "tokenizer_parity_exact": true,
+    "exact_matches": "6/6",
+    "max_logit_err": 0.2687,
+    "prefill_tokens": 113,
+    "prefill_tok_s": 226.83,
+    "decode_tok_s": 26.91,
+    "steps": [
+      {
+        "step": 0,
+        "gpu_id": 1371,
+        "ref_id": 1371,
+        "txt": "Pr",
+        "match": true,
+        "err": 0.084
+      },
+      {
+        "step": 1,
+        "gpu_id": 27683,
+        "ref_id": 27683,
+        "txt": "ête",
+        "match": true,
+        "err": 0.0249
+      },
+      {
+        "step": 2,
+        "gpu_id": 38091,
+        "ref_id": 38091,
+        "txt": " comme",
+        "match": true,
+        "err": 0.0
+      },
+      {
+        "step": 3,
+        "gpu_id": 4832,
+        "ref_id": 4832,
+        "txt": " un",
+        "match": true,
+        "err": 0.0389
+      },
+      {
+        "step": 4,
+        "gpu_id": 31722,
+        "ref_id": 31722,
+        "txt": " pont",
+        "match": true,
+        "err": 0.2687
+      },
+      {
+        "step": 5,
+        "gpu_id": 4481,
+        "ref_id": 4481,
+        "txt": " de",
+        "match": true,
+        "err": 0.0407
+      }
+    ]
+  },
+  "gpu_q4h_jalon5": {
+    "file_gb": 1.85,
+    "open_ms": 2493.8,
+    "o1_state_bytes_mb": 20.62,
+    "o1_gpu_cache_save_load_ms": 0.312,
+    "prefill_192_tok_s": 241.17,
+    "sustained_1000_tokens_s": 22.11,
+    "decode_avg_tok_s": 45.24,
+    "decode_min_tok_s": 43.61,
+    "decode_max_tok_s": 46.0,
+    "thermal_drift_pct": -1.53,
+    "waves": [
+      {
+        "wave": 1,
+        "tokens": 100,
+        "tok_s": 45.69,
+        "elapsed_s": 2.19
+      },
+      {
+        "wave": 2,
+        "tokens": 100,
+        "tok_s": 43.61,
+        "elapsed_s": 4.48
+      },
+      {
+        "wave": 3,
+        "tokens": 100,
+        "tok_s": 45.49,
+        "elapsed_s": 6.68
+      },
+      {
+        "wave": 4,
+        "tokens": 100,
+        "tok_s": 44.99,
+        "elapsed_s": 8.9
+      },
+      {
+        "wave": 5,
+        "tokens": 100,
+        "tok_s": 45.26,
+        "elapsed_s": 11.11
+      },
+      {
+        "wave": 6,
+        "tokens": 100,
+        "tok_s": 45.55,
+        "elapsed_s": 13.31
+      },
+      {
+        "wave": 7,
+        "tokens": 100,
+        "tok_s": 46.0,
+        "elapsed_s": 15.48
+      },
+      {
+        "wave": 8,
+        "tokens": 100,
+        "tok_s": 45.85,
+        "elapsed_s": 17.66
+      },
+      {
+        "wave": 9,
+        "tokens": 100,
+        "tok_s": 45.02,
+        "elapsed_s": 19.88
+      },
+      {
+        "wave": 10,
+        "tokens": 100,
+        "tok_s": 44.99,
+        "elapsed_s": 22.11
+      }
+    ],
+    "jalon5_decode_ge_35_pass": true,
+    "jalon5_prefill_ge_180_pass": true
+  },
+  "triptyque_live_7_tours": {
+    "fiches_mpos_final": 7,
+    "ephemere_delta": 0,
+    "tours": [
+      {
+        "tour": "T1_SALUTATION",
+        "question": "Allo Alix, es-tu prête ?",
+        "verdict": "PROUVE",
+        "echelle": "ALIX",
+        "cross": false,
+        "n_fiches": 1,
+        "latency_s": 2.328,
+        "laser_stats": {
+          "backend": "gpu",
+          "device": "Intel(R) Arc(TM) 140V GPU (16GB)",
+          "prompt_tokens": 432,
+          "prefill_ran": 432,
+          "o1_state_cache_hit": false,
+          "gen_tokens": 14,
+          "prefill_s": 2.036,
+          "decode_s": 0.291,
+          "decode_tok_s": 48.09
+        },
+        "reponse": "Oui, je suis prête. Allô alix."
+      },
+      {
+        "tour": "T2_OP_JSON",
+        "question": "Lis le fichier C:/Users/Chris (v3)/budget #12.csv",
+        "verdict": "PROUVE",
+        "echelle": "ALIX",
+        "cross": false,
+        "n_fiches": 0,
+        "latency_s": 0.0,
+        "laser_stats": {
+          "op_json_direct": true
+        },
+        "reponse": "<OP_JSON>{\"op\":\"read_file\",\"path\":\"C:/Users/Chris (v3)/budget #12.csv\"}</OP_JSON>"
+      },
+      {
+        "tour": "T3_DISTILL_RAM",
+        "status": "GRAVE_NOUVEAU",
+        "latency_s": 4.775,
+        "laser_stats": {
+          "backend": "gpu",
+          "device": "Intel(R) Arc(TM) 140V GPU (16GB)",
+          "prompt_tokens": 413,
+          "prefill_ran": 413,
+          "o1_state_cache_hit": false,
+          "gen_tokens": 134,
+          "prefill_s": 1.828,
+          "decode_s": 2.945,
+          "decode_tok_s": 45.5
+        }
+      },
+      {
+        "tour": "T4_DISTILL_SSD",
+        "status": "GRAVE_NOUVEAU",
+        "latency_s": 5.825,
+        "laser_stats": {
+          "backend": "gpu",
+          "device": "Intel(R) Arc(TM) 140V GPU (16GB)",
+          "prompt_tokens": 404,
+          "prefill_ran": 113,
+          "o1_state_cache_hit": true,
+          "gen_tokens": 242,
+          "prefill_s": 0.519,
+          "decode_s": 5.304,
+          "decode_tok_s": 45.62
+        }
+      },
+      {
+        "tour": "T5_CROISEMENT_RAM_SSD",
+        "question": "Compare la RAM pis un SSD NVMe pour moi.",
+        "verdict": "PROUVE",
+        "echelle": "MATERIEL",
+        "cross": true,
+        "n_fiches": 2,
+        "latency_s": 3.953,
+        "laser_stats": {
+          "backend": "gpu",
+          "device": "Intel(R) Arc(TM) 140V GPU (16GB)",
+          "prompt_tokens": 463,
+          "prefill_ran": 297,
+          "o1_state_cache_hit": true,
+          "gen_tokens": 121,
+          "prefill_s": 1.312,
+          "decode_s": 2.64,
+          "decode_tok_s": 45.83
+        },
+        "reponse": "En gros, SSD NVMe est un stockage persistant sur mémoire flash sans pièce mécanique, tandis que RAM conserve les programmes actifs. En pratique, SSD NVMe se distingue de disque HDD en ce que le premier n'a pas de disque tournant, et il peut fournir plusieurs gigaoctets par seconde. RAM, elle, se distingue de disque dur : la mémoire vive comme disque dur ou stockage permanent. Pis évite surtout de comparer RAM à disque dur."
+      },
+      {
+        "tour": "T6_REFUTE_RAM",
+        "question": "C'est vrai que la RAM garde mes fichiers quand je coupe le courant ?",
+        "verdict": "PROUVE",
+        "echelle": "MATERIEL",
+        "cross": false,
+        "n_fiches": 1,
+        "latency_s": 1.895,
+        "laser_stats": {
+          "backend": "gpu",
+          "device": "Intel(R) Arc(TM) 140V GPU (16GB)",
+          "prompt_tokens": 386,
+          "prefill_ran": 220,
+          "o1_state_cache_hit": true,
+          "gen_tokens": 41,
+          "prefill_s": 1.017,
+          "decode_s": 0.876,
+          "decode_tok_s": 46.78
+        },
+        "reponse": "Non, la RAM conserve juste les programmes actifs pendant que l'alimentation reste allumée. Le disque dur garde les données même quand l'alimentation est coupée."
+      },
+      {
+        "tour": "T7_EPHEMERE_RIMOUSKI",
+        "question": "Quelle température il fait aujourd'hui à Rimouski ?",
+        "verdict": "OUVERT",
+        "echelle": "PHYSIQUE",
+        "cross": false,
+        "n_fiches": 0,
+        "latency_s": 1.698,
+        "laser_stats": {
+          "backend": "gpu",
+          "device": "Intel(R) Arc(TM) 140V GPU (16GB)",
+          "prompt_tokens": 280,
+          "prefill_ran": 114,
+          "o1_state_cache_hit": true,
+          "gen_tokens": 55,
+          "prefill_s": 0.522,
+          "decode_s": 1.175,
+          "decode_tok_s": 46.82
+        },
+        "reponse": "Rien de vérifié dans ma mémoire locale sur Rimouski, je lance une recherche. <CHERCHE>Quelle température il fait aujourd'hui à Rimouski</CHERCHE>Réponse d'Alix :"
+      }
+    ]
+  },
+  "cpu_fallback_6_cores": {
+    "threads": 6,
+    "exact_matches": "6/6",
+    "decode_tok_s_q8": 16.32
+  }
+}

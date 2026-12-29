@@ -1,8 +1,8 @@
 """Console Locale Souveraine d'Alix-Logomate (`alix_console_locale.py`).
 
-100 % Souveraine sur CPU local (0 Transformer · 0 attention QKV · 0 KV-cache · 0 llama.cpp · 0 PyTorch · État O(1)) :
-  - Organe 2 : Substrat Conceptuel 2D `.mmap` persistant (`memoire/`),
-  - Organe 3 : Moteur Natif Laser C99 AVX2 (`alix_rwkv7_laser.dll` + `alix_rwkv7_2.9b_q8.laser`),
+100 % Souveraine en local (0 Transformer · 0 attention QKV · 0 KV-cache · 0 llama.cpp · 0 PyTorch · État O(1)) :
+  - Organe 2 (CPU) : Substrat Conceptuel 2D `.mmap` persistant (`memoire/`, ~3 ms/req),
+  - Organe 3 (GPU Intel Arc OpenCL natif, secours CPU AVX2 6 cœurs) : Hyper-Laser RWKV-7 G1 2.9B (`alix_rwkv7_2.9b_q4h.laser` / `q8.laser`),
   - Source `<CHERCHE>` optionnelle : mode hors-ligne pur (`/web off`) ou recherche Wikipedia FR (`/web on`),
   - Prise de terre humaine : `/trace`, `/mmap`, `/web on|off`, `/valider`, `/bruler <fausse piste>`, `/enseigner <texte>`.
 """
@@ -29,6 +29,15 @@ from mmap_conceptuel_2d import SubstratConceptuelMmap
 from socle_initial_alix import initialiser_socle_alix
 
 
+def _pick_default_laser() -> str:
+    for base in (_HERE, _ORG3):
+        for name in ("alix_rwkv7_2.9b_q4h.laser", "alix_rwkv7_2.9b_q8.laser", "alix_rwkv7_2.9b_q4.laser"):
+            p = base / name
+            if p.exists():
+                return str(p)
+    return str(_HERE / "alix_rwkv7_2.9b_q4h.laser")
+
+
 def cherche_web_fr(sujet: str, timeout_s: float = 8.0) -> str | None:
     """Récupère un résumé factuel propre en français (API Wikipedia FR) pour nourrir Sens C sur `<CHERCHE>`."""
     try:
@@ -51,13 +60,14 @@ def cherche_web_fr(sujet: str, timeout_s: float = 8.0) -> str | None:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Console locale souveraine Alix-Logomate (.mmap 2D × Laser C99 RWKV-7 2.9B)")
+    ap = argparse.ArgumentParser(description="Console locale souveraine Alix-Logomate (.mmap 2D CPU × Hyper-Laser GPU OpenCL)")
     ap.add_argument("--store", type=str, default=str(_HERE / "memoire"))
-    ap.add_argument("--laser", type=str, default=str(_HERE / "alix_rwkv7_2.9b_q8.laser"))
+    ap.add_argument("--laser", type=str, default=_pick_default_laser())
     ap.add_argument("--vocab", type=str, default=str(_HERE / "rwkv_vocab_v20230424.txt"))
-    ap.add_argument("--threads", type=int, default=8)
+    ap.add_argument("--backend", type=str, default="auto", choices=["auto", "gpu", "cpu"])
+    ap.add_argument("--threads", type=int, default=6, help="Threads CPU max si secours CPU (6 par défaut anti-surchauffe)")
     ap.add_argument("--temp", type=float, default=0.0)
-    ap.add_argument("--http-url", type=str, default="", help="Optionnel : serveur RWKV-7 HTTP externe (ex. Ai00 Vulkan)")
+    ap.add_argument("--http-url", type=str, default="", help="Optionnel : serveur RWKV-7 HTTP externe")
     ap.add_argument("--web", action="store_true", help="Active la recherche web automatique sur <CHERCHE>")
     ap.add_argument("--offline-stub", action="store_true", help="Mode inspection .mmap 2D sans poids 2.9B")
     args = ap.parse_args()
@@ -75,21 +85,24 @@ def main() -> None:
         moteur_desc = f"HTTP RWKV-7 ({args.http_url})"
     else:
         t0 = time.perf_counter()
-        laser_engine = AlixRwkv7LaserEngine(args.laser, args.vocab, n_threads=args.threads)
+        laser_engine = AlixRwkv7LaserEngine(args.laser, args.vocab, n_threads=args.threads, backend=args.backend)
         lang = Rwkv7LaserAdapter(laser_engine, temperature=args.temp)
-        moteur_desc = f"LASER C99 AVX2 ({pathlib.Path(args.laser).name}, {args.threads}T, mmap {(time.perf_counter()-t0)*1000:.0f} ms)"
+        moteur_desc = (
+            f"HYPER-LASER {laser_engine.backend.upper()} ({laser_engine.device_name} · "
+            f"{pathlib.Path(args.laser).name} · init {(time.perf_counter()-t0)*1000:.0f} ms)"
+        )
 
     alix = AlixBoucleInfinie(sub, lang, source_cherche=(cherche_web_fr if args.web else None))
 
     show_trace = False
     last_fiche_id: str | None = None
 
-    print("=" * 92)
+    print("=" * 96)
     print("🌿 ALIX-LOGOMATE — CONSOLE LOCALE SOUVERAINE (0 Transformer · 0 llama.cpp · O(1))")
-    print(f"   Mémoire : {args.store} ({sub.stats()['total_fiches_mpos']} fiches M+, {sub.stats()['mmap_neg_brules']} brûlures M-)")
-    print(f"   Moteur  : {moteur_desc} | Web <CHERCHE> : {'ON' if args.web else 'OFF (hors-ligne)'}")
-    print("   Commandes : /trace | /mmap | /web on|off | /valider | /bruler <texte> | /enseigner <texte> | /quitter")
-    print("=" * 92)
+    print(f"   Organe 2 (CPU) : {args.store} ({sub.stats()['total_fiches_mpos']} fiches M+, {sub.stats()['mmap_neg_brules']} brûlures M-)")
+    print(f"   Organe 3       : {moteur_desc} | Web <CHERCHE> : {'ON' if args.web else 'OFF (hors-ligne)'}")
+    print("   Commandes      : /trace | /mmap | /web on|off | /valider | /bruler <texte> | /enseigner <texte> | /quitter")
+    print("=" * 96)
 
     try:
         while True:
@@ -151,7 +164,7 @@ def main() -> None:
                 if out.get("apprentissage"):
                     print("   [Apprentissage .mmap]", out["apprentissage"]["status"])
                 if isinstance(lang, Rwkv7LaserAdapter) and lang.last_stats:
-                    print("   [Laser C99]", lang.last_stats)
+                    print("   [Hyper-Laser]", lang.last_stats)
             print(f"\nAlix > {out['reponse']}")
     finally:
         if laser_engine is not None:

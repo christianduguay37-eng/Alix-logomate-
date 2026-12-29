@@ -1,7 +1,11 @@
-"""Alix-Logomate — Moteur Python ctypes sur `alix_rwkv7_laser.dll` (100 % Souverain · 0 llama.cpp · 0 PyTorch).
+"""Alix-Logomate — Moteur Python ctypes Souverain (GPU OpenCL Intel Arc 140V + Secours CPU AVX2 6 cœurs).
 
-Branche directement notre Organe 3 (`alix_rwkv7_2.9b_q8.laser`, RWKV-7 G1 2.9B · 0 Transformer · O(1))
-sur l'Organe 2 (`AlixBoucleInfinie` + `.mmap` Conceptuel 2D), sans serveur HTTP ni dépendance externe.
+100 % Souverain · 0 Transformer · 0 attention QKV · 0 KV-cache · 0 llama.cpp · 0 PyTorch · 0 serveur HTTP.
+Branche directement Organe 3 (`alix_rwkv7_2.9b_q4h.laser` / `q8.laser`, RWKV-7 G1 2.9B · O(1)) sur Organe 2
+(`AlixBoucleInfinie` + `.mmap` Conceptuel 2D CPU) :
+  - Backend `gpu` (par défaut si `alix_rwkv7_laser_gpu.dll` + OpenCL GPU présents) : ~46 tok/s décodage, ~227 tok/s préfill,
+    cache d'état O(1) GPU→GPU `< 0.25 ms`, CPU quasiment au repos (0 surchauffe).
+  - Backend `cpu` (secours automatique `alix_rwkv7_laser.dll`, 6 threads par défaut pour discipline thermique).
 """
 
 from __future__ import annotations
@@ -35,6 +39,7 @@ _STOP_MARKERS = (
     "\ufffd",
     "Question de Christian :",
     "Question de l'utilisateur :",
+    "Réponse d'Alix :",
     "\n\nQuestion de",
     "Sujet :",
     "\n\nUser:",
@@ -63,55 +68,124 @@ def format_rwkv7_prompt(system: str, user: str) -> str:
     return f"User: {u_full}\n\nAssistant: <think>\n</think>\n"
 
 
+def _default_laser_path(base_dir: pathlib.Path) -> pathlib.Path:
+    for name in ("alix_rwkv7_2.9b_q4h.laser", "alix_rwkv7_2.9b_q8.laser", "alix_rwkv7_2.9b_q4.laser"):
+        p = base_dir / name
+        if p.exists():
+            return p
+    return base_dir / "alix_rwkv7_2.9b_q4h.laser"
+
+
 class AlixRwkv7LaserEngine:
-    """Client ctypes sur `alix_rwkv7_laser.dll` (C99 AVX2/FMA + mmap, O(1))."""
+    """Client ctypes unifié : Hyper-Laser GPU OpenCL (`alix_rwkv7_laser_gpu.dll`) ou CPU AVX2 (`alix_rwkv7_laser.dll`)."""
 
     def __init__(
         self,
         laser_path: str | pathlib.Path,
         vocab_path: str | pathlib.Path,
         dll_path: str | pathlib.Path | None = None,
-        n_threads: int = 8,
+        n_threads: int = 6,
+        backend: str = "auto",
     ) -> None:
         self.laser_path = pathlib.Path(laser_path)
         self.vocab_path = pathlib.Path(vocab_path)
-        self.dll_path = pathlib.Path(dll_path) if dll_path else (_HERE / "alix_rwkv7_laser.dll")
-
-        if not self.dll_path.exists():
-            c_src = _HERE / "alix_rwkv7_laser.c"
-            if c_src.exists():
-                subprocess.run(
-                    ["zig", "cc", "-O3", "-mavx2", "-mfma", "-mf16c", "-shared", "-o", str(self.dll_path), str(c_src)],
-                    check=True,
-                )
-            else:
-                raise FileNotFoundError(f"DLL Laser introuvable : {self.dll_path}")
-
+        self.n_threads = int(n_threads)
+        self.backend = "cpu"
+        self.device_name = f"CPU AVX2 ({self.n_threads} threads)"
         self.tokenizer = RwkvWorldTokenizer(self.vocab_path, fla_double_nl_id=65530)
-        self.dll = ctypes.CDLL(str(self.dll_path))
-        self.dll.rwkv7_laser_open.argtypes = [ctypes.c_char_p, ctypes.c_int]
-        self.dll.rwkv7_laser_open.restype = ctypes.c_void_p
-        self.dll.rwkv7_laser_reset.argtypes = [ctypes.c_void_p]
-        self.dll.rwkv7_laser_vocab_size.argtypes = [ctypes.c_void_p]
-        self.dll.rwkv7_laser_vocab_size.restype = ctypes.c_int
-        self.dll.rwkv7_laser_state_bytes.argtypes = [ctypes.c_void_p]
-        self.dll.rwkv7_laser_state_bytes.restype = ctypes.c_size_t
-        self.dll.rwkv7_laser_save_state.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-        self.dll.rwkv7_laser_save_state.restype = ctypes.c_int
-        self.dll.rwkv7_laser_load_state.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
-        self.dll.rwkv7_laser_load_state.restype = ctypes.c_int
-        self.dll.rwkv7_laser_forward.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
-        self.dll.rwkv7_laser_forward.restype = ctypes.POINTER(ctypes.c_float)
-        self.dll.rwkv7_laser_prefill.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_int), ctypes.c_int, ctypes.c_int]
-        self.dll.rwkv7_laser_prefill.restype = ctypes.POINTER(ctypes.c_float)
-        self.dll.rwkv7_laser_close.argtypes = [ctypes.c_void_p]
 
-        self.ctx = self.dll.rwkv7_laser_open(str(self.laser_path).encode("utf-8"), int(n_threads))
-        if not self.ctx:
-            raise RuntimeError(f"Échec ouverture .laser : {self.laser_path}")
+        self.dll = None
+        self.ctx = None
+        self._has_gpu_cache_slots = False
+        self._gpu_slot_map: dict[str, tuple[list[int], int]] = {}
+        self._sys_state_cache: dict[str, tuple[list[int], ctypes.Array]] = {}
+
+        mode = (backend or "auto").lower().strip()
+        if dll_path is not None:
+            candidates = [("custom", pathlib.Path(dll_path))]
+        elif mode == "gpu":
+            candidates = [("gpu", _HERE / "alix_rwkv7_laser_gpu.dll")]
+        elif mode == "cpu":
+            candidates = [("cpu", _HERE / "alix_rwkv7_laser.dll")]
+        else:
+            candidates = [
+                ("gpu", _HERE / "alix_rwkv7_laser_gpu.dll"),
+                ("cpu", _HERE / "alix_rwkv7_laser.dll"),
+            ]
+
+        last_err: str = ""
+        for kind, cand_dll in candidates:
+            if not cand_dll.exists():
+                c_src = _HERE / ("alix_rwkv7_laser_gpu.c" if kind == "gpu" else "alix_rwkv7_laser.c")
+                if c_src.exists():
+                    try:
+                        cmd = (
+                            ["zig", "cc", "-O3", "-shared", "-o", str(cand_dll), str(c_src)]
+                            if kind == "gpu"
+                            else ["zig", "cc", "-O3", "-mavx2", "-mfma", "-mf16c", "-shared", "-o", str(cand_dll), str(c_src)]
+                        )
+                        subprocess.run(cmd, check=True)
+                    except Exception as exc:
+                        last_err = f"Compilation {cand_dll.name}: {exc}"
+                        continue
+                else:
+                    last_err = f"DLL introuvable : {cand_dll}"
+                    continue
+
+            try:
+                dll = ctypes.CDLL(str(cand_dll))
+                self._bind_dll(dll)
+                ctx = dll.rwkv7_laser_open(str(self.laser_path).encode("utf-8"), self.n_threads)
+                if not ctx:
+                    last_err = f"rwkv7_laser_open a échoué sur {cand_dll.name}"
+                    continue
+                self.dll = dll
+                self.dll_path = cand_dll
+                self.ctx = ctx
+                if hasattr(dll, "rwkv7_laser_device_name"):
+                    dll.rwkv7_laser_device_name.argtypes = [ctypes.c_void_p]
+                    dll.rwkv7_laser_device_name.restype = ctypes.c_char_p
+                    dn = dll.rwkv7_laser_device_name(ctx)
+                    if dn:
+                        self.device_name = dn.decode("utf-8", errors="replace").strip()
+                        self.backend = "gpu"
+                else:
+                    self.backend = "cpu"
+                if hasattr(dll, "rwkv7_laser_cache_save") and hasattr(dll, "rwkv7_laser_cache_load"):
+                    dll.rwkv7_laser_cache_save.argtypes = [ctypes.c_void_p, ctypes.c_int]
+                    dll.rwkv7_laser_cache_save.restype = ctypes.c_int
+                    dll.rwkv7_laser_cache_load.argtypes = [ctypes.c_void_p, ctypes.c_int]
+                    dll.rwkv7_laser_cache_load.restype = ctypes.c_int
+                    self._has_gpu_cache_slots = True
+                break
+            except Exception as exc:
+                last_err = f"{cand_dll.name}: {exc}"
+                continue
+
+        if not self.ctx or self.dll is None:
+            raise RuntimeError(f"Échec ouverture Laser ({self.laser_path}) : {last_err}")
+
         self.vocab_size = int(self.dll.rwkv7_laser_vocab_size(self.ctx))
         self.state_bytes = int(self.dll.rwkv7_laser_state_bytes(self.ctx))
-        self._sys_state_cache: dict[str, tuple[list[int], ctypes.Array]] = {}
+
+    @staticmethod
+    def _bind_dll(dll: ctypes.CDLL) -> None:
+        dll.rwkv7_laser_open.argtypes = [ctypes.c_char_p, ctypes.c_int]
+        dll.rwkv7_laser_open.restype = ctypes.c_void_p
+        dll.rwkv7_laser_reset.argtypes = [ctypes.c_void_p]
+        dll.rwkv7_laser_vocab_size.argtypes = [ctypes.c_void_p]
+        dll.rwkv7_laser_vocab_size.restype = ctypes.c_int
+        dll.rwkv7_laser_state_bytes.argtypes = [ctypes.c_void_p]
+        dll.rwkv7_laser_state_bytes.restype = ctypes.c_size_t
+        dll.rwkv7_laser_save_state.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        dll.rwkv7_laser_save_state.restype = ctypes.c_int
+        dll.rwkv7_laser_load_state.argtypes = [ctypes.c_void_p, ctypes.c_void_p]
+        dll.rwkv7_laser_load_state.restype = ctypes.c_int
+        dll.rwkv7_laser_forward.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
+        dll.rwkv7_laser_forward.restype = ctypes.POINTER(ctypes.c_float)
+        dll.rwkv7_laser_prefill.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_int), ctypes.c_int, ctypes.c_int]
+        dll.rwkv7_laser_prefill.restype = ctypes.POINTER(ctypes.c_float)
+        dll.rwkv7_laser_close.argtypes = [ctypes.c_void_p]
 
     def reset(self) -> None:
         self.dll.rwkv7_laser_reset(self.ctx)
@@ -146,9 +220,14 @@ class AlixRwkv7LaserEngine:
         if sys_clean:
             prefix_txt = f"User: {sys_clean}\n\n"
             suffix_txt = f"{user.strip()}\n\nAssistant: <think>\n</think>\n"
-            cached = self._sys_state_cache.get(prefix_txt)
-            if cached is not None:
-                pref_ids, state_buf = cached
+            if self._has_gpu_cache_slots and prefix_txt in self._gpu_slot_map:
+                pref_ids, slot = self._gpu_slot_map[prefix_txt]
+                self.dll.rwkv7_laser_cache_load(self.ctx, slot)
+                ids_to_run = self.tokenizer.encode(suffix_txt)
+                total_prompt_tokens = len(pref_ids) + len(ids_to_run)
+                cache_hit = True
+            elif (not self._has_gpu_cache_slots) and prefix_txt in self._sys_state_cache:
+                pref_ids, state_buf = self._sys_state_cache[prefix_txt]
                 self.dll.rwkv7_laser_load_state(self.ctx, ctypes.byref(state_buf))
                 ids_to_run = self.tokenizer.encode(suffix_txt)
                 total_prompt_tokens = len(pref_ids) + len(ids_to_run)
@@ -157,9 +236,14 @@ class AlixRwkv7LaserEngine:
                 pref_ids = self.tokenizer.encode(prefix_txt)
                 self.reset()
                 self.prefill_tokens(pref_ids, compute_last_logits=False)
-                state_buf = (ctypes.c_uint8 * self.state_bytes)()
-                self.dll.rwkv7_laser_save_state(self.ctx, ctypes.byref(state_buf))
-                self._sys_state_cache[prefix_txt] = (pref_ids, state_buf)
+                if self._has_gpu_cache_slots and len(self._gpu_slot_map) < 8:
+                    slot = len(self._gpu_slot_map)
+                    if self.dll.rwkv7_laser_cache_save(self.ctx, slot):
+                        self._gpu_slot_map[prefix_txt] = (pref_ids, slot)
+                else:
+                    state_buf = (ctypes.c_uint8 * self.state_bytes)()
+                    self.dll.rwkv7_laser_save_state(self.ctx, ctypes.byref(state_buf))
+                    self._sys_state_cache[prefix_txt] = (pref_ids, state_buf)
                 ids_to_run = self.tokenizer.encode(suffix_txt)
                 total_prompt_tokens = len(pref_ids) + len(ids_to_run)
         else:
@@ -208,6 +292,8 @@ class AlixRwkv7LaserEngine:
         t_end = time.perf_counter()
         cleaned = clean_laser_output(acc_text)
         stats = {
+            "backend": self.backend,
+            "device": self.device_name,
             "prompt_tokens": total_prompt_tokens,
             "prefill_ran": len(ids_to_run) if cache_hit else total_prompt_tokens,
             "o1_state_cache_hit": cache_hit,
@@ -219,7 +305,7 @@ class AlixRwkv7LaserEngine:
         return cleaned, stats
 
     def close(self) -> None:
-        if getattr(self, "ctx", None):
+        if getattr(self, "ctx", None) and getattr(self, "dll", None):
             self.dll.rwkv7_laser_close(self.ctx)
             self.ctx = None
 
@@ -228,7 +314,7 @@ class AlixRwkv7LaserEngine:
 
 
 class Rwkv7LaserAdapter(OrganeLangageBase):
-    """Branche `AlixRwkv7LaserEngine` (C99 AVX2 natif) directement sur `AlixBoucleInfinie` !"""
+    """Branche `AlixRwkv7LaserEngine` (GPU OpenCL ou CPU AVX2) directement sur `AlixBoucleInfinie` !"""
 
     def __init__(self, engine: AlixRwkv7LaserEngine, temperature: float = 0.0) -> None:
         self.engine = engine
@@ -252,22 +338,24 @@ class Rwkv7LaserAdapter(OrganeLangageBase):
         return txt
 
 
-def run_parity_test(laser_path: pathlib.Path, vocab_path: pathlib.Path, spec_path: pathlib.Path, n_threads: int) -> None:
+def run_parity_test(
+    laser_path: pathlib.Path,
+    vocab_path: pathlib.Path,
+    spec_path: pathlib.Path,
+    n_threads: int,
+    backend: str,
+) -> None:
     d = json.loads(spec_path.read_text(encoding="utf-8"))
     t0 = time.perf_counter()
-    eng = AlixRwkv7LaserEngine(laser_path, vocab_path, n_threads=n_threads)
+    eng = AlixRwkv7LaserEngine(laser_path, vocab_path, n_threads=n_threads, backend=backend)
     t_open = (time.perf_counter() - t0) * 1000.0
-    print(f"✅ LASER OUVERT (mmap) en {t_open:.1f} ms | V={eng.vocab_size} | threads={n_threads}")
+    print(f"✅ LASER OUVERT en {t_open:.1f} ms | backend={eng.backend.upper()} ({eng.device_name}) | V={eng.vocab_size}")
 
-    # 1) Vérifier la parité exacte du tokenizer
     ids_local = eng.tokenizer.encode(d["prompt"])
     ids_ref = d["prompt_ids"]
     tok_match = (ids_local == ids_ref)
     print(f"🔑 Tokenizer parité exacte : {'PASS (100%)' if tok_match else 'DIFF'} ({len(ids_local)} vs {len(ids_ref)} tokens)")
-    if not tok_match:
-        print(f"   local={ids_local}\n   ref  ={ids_ref}")
 
-    # 2) Prefill batché + 6 tokens de référence
     eng.reset()
     t_pf0 = time.perf_counter()
     logits = eng.prefill_tokens(ids_ref, compute_last_logits=True)
@@ -297,24 +385,25 @@ def run_parity_test(laser_path: pathlib.Path, vocab_path: pathlib.Path, spec_pat
         )
     t_g1 = time.perf_counter()
     dec_tps = (len(d["parity_steps"]) - 1) / max(t_g1 - t_g0, 1e-6)
-    print(f"\n🏆 PARITÉ LASER C99 vs PYTORCH L4 : {matches}/{len(d['parity_steps'])} EXACTS | max_logit_err={max_logit_err:.3f} | decode={dec_tps:.2f} tok/s")
+    print(f"\n🏆 PARITÉ LASER ({eng.backend.upper()}) vs PYTORCH L4 : {matches}/{len(d['parity_steps'])} EXACTS | max_logit_err={max_logit_err:.3f} | decode={dec_tps:.2f} tok/s")
     eng.close()
 
 
 if __name__ == "__main__":
     ap = argparse.ArgumentParser()
-    ap.add_argument("--laser", type=str, default=str(_HERE / "alix_rwkv7_2.9b_q8.laser"))
+    ap.add_argument("--laser", type=str, default=str(_default_laser_path(_HERE)))
     ap.add_argument("--vocab", type=str, default=str(_HERE / "rwkv_vocab_v20230424.txt"))
     ap.add_argument("--spec", type=str, default=str(_HERE / "rwkv7_exact_spec_and_parity.json"))
-    ap.add_argument("--threads", type=int, default=8)
+    ap.add_argument("--backend", type=str, default="auto", choices=["auto", "gpu", "cpu"])
+    ap.add_argument("--threads", type=int, default=6, help="Threads CPU si backend=cpu (6 par défaut anti-surchauffe)")
     ap.add_argument("--parity", action="store_true")
     ap.add_argument("--prompt", type=str, default="")
     args = ap.parse_args()
 
     if args.parity:
-        run_parity_test(pathlib.Path(args.laser), pathlib.Path(args.vocab), pathlib.Path(args.spec), args.threads)
+        run_parity_test(pathlib.Path(args.laser), pathlib.Path(args.vocab), pathlib.Path(args.spec), args.threads, args.backend)
     elif args.prompt:
-        eng = AlixRwkv7LaserEngine(args.laser, args.vocab, n_threads=args.threads)
+        eng = AlixRwkv7LaserEngine(args.laser, args.vocab, n_threads=args.threads, backend=args.backend)
         txt, st = eng.generate("", args.prompt, max_new_tokens=120, temperature=0.0)
         print(f"\nAlix : {txt}\nStats : {st}")
         eng.close()
