@@ -1,0 +1,145 @@
+{
+  "engine": "alix_rwkv7_laser.c (C99 AVX2/FMA + mmap · 0 Transformer · 0 llama.cpp · 0 PyTorch)",
+  "hardware": "Intel Core Ultra 7 258V (Lunar Lake, CPU seul, 8 threads)",
+  "model_file": "alix_rwkv7_2.9b_q8.laser (3.24 Go, 1059 tenseurs, Q8 + FP32)",
+  "open_mmap_ms": 480.6,
+  "parity_vs_pytorch_l4": {
+    "tokenizer_exact": "25/25 (100%)",
+    "tokens_exact": "6/6 (100%)",
+    "max_logit_err": 0.269,
+    "decode_tok_s": 14.2
+  },
+  "o1_state_cache": {
+    "state_mb": 21.63,
+    "bit_exact_parity": true,
+    "cold_prefill_s": 19.436,
+    "cached_prefill_s": 6.907,
+    "speedup_x": 2.81
+  },
+  "auto_distill_ram": "GRAVE_NOUVEAU",
+  "auto_distill_ssd": "GRAVE_NOUVEAU",
+  "ephemere_delta": 0,
+  "turns": [
+    {
+      "title": "01. Salutation (Socle .mmap)",
+      "q": "Allô Alix, t'es prête ?",
+      "verdict": "PROUVE",
+      "echelle": "ALIX",
+      "croisement": false,
+      "app_status": null,
+      "reply": "Prête à travailler sur demande. On avance sur quoi aujourd'hui ?",
+      "latency_s": 37.3,
+      "laser_stats": {
+        "prompt_tokens": 432,
+        "gen_tokens": 25,
+        "prefill_s": 35.248,
+        "decode_s": 2.043,
+        "prefill_tok_s": 12.26,
+        "decode_tok_s": 12.24
+      }
+    },
+    {
+      "title": "02. Action PC <OP_JSON>",
+      "q": "Ouvre le fichier C:/Users/Chris (v3)/budget #12.csv",
+      "verdict": "PROUVE",
+      "echelle": "ALIX",
+      "croisement": false,
+      "app_status": null,
+      "reply": "<OP_JSON>{\"op\":\"read_file\",\"path\":\"C:/Users/Chris (v3)/budget #12.csv\"}</OP_JSON>",
+      "latency_s": 0.0,
+      "laser_stats": {
+        "op_json_direct": true
+      }
+    },
+    {
+      "title": "03a. RAM Tour 1 Hors-Ligne (OUVERT)",
+      "q": "À quoi sert la mémoire vive RAM dans un ordinateur ?",
+      "verdict": "OUVERT",
+      "echelle": "MATERIEL",
+      "croisement": false,
+      "app_status": null,
+      "reply": "À stocker temporairement les données et les instructions que le processeur utilise actuellement. Elles sont plus rapides que la mémoire dure, mais se perdent quand l'ordinateur est éteint.",
+      "latency_s": 27.34,
+      "laser_stats": {
+        "prompt_tokens": 283,
+        "gen_tokens": 50,
+        "prefill_s": 23.212,
+        "decode_s": 4.12,
+        "prefill_tok_s": 12.19,
+        "decode_tok_s": 12.13
+      }
+    },
+    {
+      "title": "03b. Croisement RAM <-> SSD Hors-Ligne (PROUVE)",
+      "q": "Dis-moi simplement la différence entre la RAM et un disque SSD.",
+      "verdict": "PROUVE",
+      "echelle": "MATERIEL",
+      "croisement": true,
+      "app_status": null,
+      "reply": "En gros, disque SSD utilise de la mémoire flash permanente, tandis que mémoire vive RAM stocke temporairement les programmes ouverts pour un accès ultra-rapide. En pratique, disque SSD est plus lent que la RAM, mais il conserve tous tes fichiers et ton système même quand l'ordinateur est éteint. Pis évite surtout de confondre ce stockage permanent avec la mémoire vive active de travail : son contenu est volatile et s'efface dès qu'on coupe le courant.",
+      "latency_s": 49.04,
+      "laser_stats": {
+        "prompt_tokens": 461,
+        "gen_tokens": 127,
+        "prefill_s": 38.024,
+        "decode_s": 11.014,
+        "prefill_tok_s": 12.12,
+        "decode_tok_s": 11.53
+      }
+    },
+    {
+      "title": "03c. Fausse prémisse RAM Hors-Ligne (REFUTE)",
+      "q": "C'est-tu vrai que la mémoire vive garde mes fichiers quand j'éteins l'ordi ?",
+      "verdict": "REFUTE",
+      "echelle": "MATERIEL",
+      "croisement": false,
+      "app_status": null,
+      "reply": "Non, la mémoire vive RAM stocke temporairement les programmes ouverts pour un accès ultra-rapide, pis son contenu s'efface dès qu'on coupe le courant.",
+      "latency_s": 44.51,
+      "laser_stats": {
+        "prompt_tokens": 496,
+        "gen_tokens": 45,
+        "prefill_s": 40.702,
+        "decode_s": 3.809,
+        "prefill_tok_s": 12.19,
+        "decode_tok_s": 11.81
+      }
+    },
+    {
+      "title": "04a. Rimouski EPHEMERE (Tour 2 web)",
+      "q": "C'est quoi la météo à Rimouski demain ?",
+      "verdict": "PROUVE",
+      "echelle": "PHYSIQUE",
+      "croisement": false,
+      "app_status": "SKIPPED_EPHEMERE",
+      "reply": "Rimouski demain : ciel partiellement nuageux, -7 °C le matin, vent nord-ouest 20 km/h. Pis garde tes bottes de neige, la neige arrive.",
+      "latency_s": 78.46,
+      "laser_stats": {
+        "prompt_tokens": 380,
+        "gen_tokens": 50,
+        "prefill_s": 31.506,
+        "decode_s": 4.31,
+        "prefill_tok_s": 12.06,
+        "decode_tok_s": 11.6
+      }
+    },
+    {
+      "title": "04b. Rimouski Hors-Ligne (doit rester OUVERT)",
+      "q": "C'est quoi la météo à Rimouski demain ?",
+      "verdict": "OUVERT",
+      "echelle": "PHYSIQUE",
+      "croisement": false,
+      "app_status": null,
+      "reply": "Rimouski demain, je n'ai pas cette information dans mon .mmap pour le moment. <CHERCHE>Rimouski demain</CHERCHE>",
+      "latency_s": 25.81,
+      "laser_stats": {
+        "prompt_tokens": 270,
+        "gen_tokens": 40,
+        "prefill_s": 22.355,
+        "decode_s": 3.456,
+        "prefill_tok_s": 12.08,
+        "decode_tok_s": 11.57
+      }
+    }
+  ]
+}

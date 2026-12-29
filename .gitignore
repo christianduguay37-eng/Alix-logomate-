@@ -15,6 +15,11 @@ venv/
 *.npz
 *.npy
 *.laser
+*.dll
+*.lib
+*.pdb
+*.so
+*.dylib
 
 # Live local memory substrates & runtime temp folders
 *.mmap

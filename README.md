@@ -37,7 +37,7 @@ flowchart LR
    - **Boucle d'apprentissage infinie** : `Tour 1 (OUVERT + <CHERCHE>) → Tour 2 (Auto-Distillation 2D + Gravure .mmap 1 coup) → Tour 3 (Raisonnement hors-ligne, croisement horizontal A ↔ B, propagation 2-sauts)`.
 3. **Organe 3 — Organe de Parole & Distillation (`organe3_parole_rwkv7/`, RWKV-7 G1 `2.95 B`, 0 Transformer, état $O(1)$)**
    - Construit sur `fla-hub/rwkv7-2.9B-g1` (Apache 2.0, **0 attention QKV, 0 KV-cache**), calibré par une seule passe LoRA propre (`r=16`, `0.79 %` des paramètres, `3 324` exemples réels sans bruit synthétique) pour parler en **voix Alix 50/50** (français clair + québécois naturel) et exécuter le protocole **ALIX-2D** (Sens C Distiller / Sens D Habiller).
-   - Fusionné (`merge_and_unload`) et exportable en GGUF `Q5_K_M` (~2 Go) pour tourner 100 % hors-ligne sur CPU local (Lunar Lake).
+   - Fusionné (`merge_and_unload`) et exécuté **100 % hors-ligne sur CPU local par notre propre moteur natif C99 AVX2/FMA (`alix_rwkv7_laser.c`, `mmap` instantané, cache d'état $O(1)$ de `21.6 Mo`)** — **zéro `llama.cpp`, zéro `PyTorch`, zéro serveur HTTP externe**.
 
 ---
 
@@ -103,11 +103,26 @@ Source brute : [`preuves/rapport_organe3_rwkv7_2_9B.json`](preuves/rapport_organ
   - **Triple homonyme « mémoire »** : sépare `.mmap` Alix, mémoire humaine (sommeil profond) et mémoire vive RAM.
   - **Anti-Pollution `EPHEMERE`** : `ephemere_delta = 0` (`0` fiche ajoutée au `.mmap`).
 
-> **Note de transparence Anti-Goodhart :** Le rapport brut `preuves/rapport_organe3_rwkv7_2_9B.json` est conservé **tel quel sans retouche**. Il montre 3 micro-défauts détectés lors du tout premier examen live : (1) le token EOS `\x00`/`\ufffd` du tokenizer World de RWKV-7 n'était pas dans la liste d'arrêt du décodeur, laissant le modèle simuler des tours suivants après sa réponse ; (2) le secours vectoriel (`v_sim < 0.42`) accrochait le distracteur `Rimosol-1924` sur `Rimouski` ; (3) `"simplement "` dans `_VERIF_CUES` levait un faux `REFUTE` sur la comparaison `03b`. Ces **3 micro-correctifs sont déjà intégrés et validés** dans le code livré (`organe2_conceptuel_2d/` et `organe3_parole_rwkv7/`), avec zéro réentraînement requis.
+> **Note de transparence Anti-Goodhart :** Le rapport brut `preuves/rapport_organe3_rwkv7_2_9B.json` est conservé **tel quel sans retouche**. Il montre 3 micro-défauts détectés lors du tout premier examen live : (1) le token EOS `\x00`/`\ufffd` du tokenizer World de RWKV-7 n'était pas dans la liste d'arrêt du décodeur ; (2) le secours vectoriel (`v_sim < 0.42`) accrochait `Rimosol-1924` sur `Rimouski` ; (3) `"simplement "` dans `_VERIF_CUES` levait un faux `REFUTE` sur `03b`. Ces **3 micro-correctifs sont validés en direct dans la preuve #5 ci-dessous**.
+
+### 5. Preuve Live Souveraine sur CPU Local — Moteur Natif Laser C99 AVX2 (`0 GPU · 0 llama.cpp · 0 PyTorch`)
+
+Source brute : [`preuves/rapport_laser_c99_lunar_lake.json`](preuves/rapport_laser_c99_lunar_lake.json)
+
+Moteur forgé en C99 pur ([`organe3_parole_rwkv7/alix_rwkv7_laser.c`](organe3_parole_rwkv7/alix_rwkv7_laser.c)), compilé avec `zig cc -O3 -mavx2 -mfma -mf16c`, mappant `alix_rwkv7_2.9b_q8.laser` (`3.24 Go`, `1 059` tenseurs alignés 64 octets) sur **Intel Core Ultra 7 258V (Lunar Lake, CPU seul, 8 threads)** :
+
+| Indicateur Silicium Local (Lunar Lake CPU seul) | Mesure Vérifiée |
+|---|---|
+| **Ouverture `mmap` (zéro copie RAM)** | **`480.6 ms`** |
+| **Parité Tokenizer World vs `fla-hub`** | **`25 / 25` (100 % exact)** |
+| **Parité Mathématique C99 vs PyTorch L4** | **`6 / 6` tokens 100 % EXACTS** (`max_logit_err = 0.269`, step 2 `err = 0.000`) |
+| **Vitesse Décodage CPU pur (`Q8` AVX2/FMA)** | **`12.2 – 14.20 tok/s`** (~`46 Go/s` de bande passante soutenue) |
+| **Empreinte d'état récurrent $O(1)$** | **`21.63 Mo` constants** — cache système bit-exact (`prefill 19.44 s → 6.91 s`, **2.8× plus rapide**, 0 KV-cache) |
+| **Examen Live 7 Tours (`Organe 2 .mmap × Organe 3 Laser C99`)** | Salutation nette (`0` fuite de tour), `<OP_JSON>` en `0.00 s`, auto-distillation `RAM` + `SSD` (`GRAVE_NOUVEAU`), croisement `RAM ↔ SSD` hors-ligne (`PROUVE`, `cross=True`), Règle du Feu `REFUTE` hors-ligne, Anti-Pollution `Rimouski EPHEMERE` (`delta = 0`, `0` collision `Rimosol-1924`) |
 
 ---
 
-## Reproduire en 1 commande (100 % CPU local, 0 GPU)
+## Reproduire en 1 commande (100 % CPU local · 0 GPU · 0 `llama.cpp`)
 
 ### 1. Lancer la suite de 12 épreuves de l'Organe Conceptuel 2D + `.mmap`
 
@@ -118,14 +133,14 @@ python organe2_conceptuel_2d/test_alix_concept_2d.py
 
 Attendu : **`12 / 12 ÉPREUVES PASSÉES À 100 %`** (~2 secondes au total, incluant le stress à `1 012` fiches `.mmap`).
 
-### 2. Lancer la console locale Alix (branchée sur `llama-server` avec le GGUF RWKV-7 2.9B)
+### 2. Compiler le moteur natif Laser C99 et lancer la console souveraine Alix-Logomate
 
 ```bash
-# Terminal 1 : démarrer le moteur RWKV-7 2.9B GGUF en O(1) (0 KV-cache)
-llama-server -m Alix_RWKV7_2.9B_QC5050_Q5_K_M.gguf --port 8080 -c 4096
+# Compiler la DLL native C99 AVX2 (1 seconde avec Zig — 0 llama.cpp, 0 PyTorch)
+zig cc -O3 -mavx2 -mfma -mf16c -shared -o organe3_parole_rwkv7/alix_rwkv7_laser.dll organe3_parole_rwkv7/alix_rwkv7_laser.c
 
-# Terminal 2 : ouvrir Alix-Logomate avec son .mmap vivant local
-python organe2_conceptuel_2d/alix_console_locale.py --endpoint http://127.0.0.1:8080
+# Ouvrir Alix-Logomate en local (Organe 2 .mmap vivant × Organe 3 Laser C99 en direct, 0 serveur HTTP)
+python organe2_conceptuel_2d/alix_console_locale.py --laser alix_rwkv7_2.9b_q8.laser --vocab rwkv_vocab_v20230424.txt
 ```
 
 Commandes interactives disponibles : `/trace`, `/mmap`, `/web on|off`, `/valider`, `/bruler`, `/enseigner`.
@@ -133,7 +148,7 @@ Commandes interactives disponibles : `/trace`, `/mmap`, `/web on|off`, `/valider
 ### 3. Reproduire l'entraînement GPU (Colab L4)
 
 - **Organe 1 (Noyau Nodal Kuramoto-Chladni 3.05 M)** : `organe1_nodal/organe_a_v5.py` (ou `Organe_A_v5_Scellement_L4.ipynb`)
-- **Organe 3 (RWKV-7 G1 2.9B LoRA + Examen live Organe 2 + Export GGUF)** : `organe3_parole_rwkv7/entrainer_rwkv7_alix_2d.py` (avec les données propres incluses dans `organe3_parole_rwkv7/data/`).
+- **Organe 3 (RWKV-7 G1 2.9B LoRA + Examen live Organe 2)** : `organe3_parole_rwkv7/entrainer_rwkv7_alix_2d.py` (avec les données propres incluses dans `organe3_parole_rwkv7/data/`).
 
 ---
 
@@ -157,17 +172,21 @@ alix-logomate/
 │   ├── alix_console_locale.py
 │   ├── memoire_hopfield_mmap.py
 │   └── test_alix_concept_2d.py   # Suite de vérité 12/12
-├── organe3_parole_rwkv7/         # Organe 3 : RWKV-7 G1 2.9B (0-Transformer O(1)) + données SFT
+├── organe3_parole_rwkv7/         # Organe 3 : Moteur Natif Laser C99 AVX2 + RWKV-7 G1 2.9B LoRA
+│   ├── alix_rwkv7_laser.c        # Moteur C99 pur AVX2/FMA + mmap + cache d'état O(1) (0 llama.cpp)
+│   ├── alix_rwkv7_laser_engine.py
+│   ├── rwkv7_tokenizer.py        # Tokenizer World Trie pur Python (65 536 tokens, 0 dépendance)
 │   ├── entrainer_rwkv7_alix_2d.py
 │   ├── Alix_Souveraine_RWKV7_2_9B_L4.ipynb
 │   └── data/
 │       ├── alix_rwkv7_sft_train.jsonl.gz  (3 324 exemples propres)
 │       └── alix_rwkv7_sft_val.jsonl.gz    (180 exemples)
-├── preuves/                      # Rapports JSON bruts non retouchés (silicium L4)
+├── preuves/                      # Rapports JSON bruts non retouchés (L4 + Lunar Lake C99)
 │   ├── rapport_duel_ab_v2.json
 │   ├── rapport_duel_ab_v3.json
 │   ├── rapport_organe1_nodal_v5.json
-│   └── rapport_organe3_rwkv7_2_9B.json
+│   ├── rapport_organe3_rwkv7_2_9B.json
+│   └── rapport_laser_c99_lunar_lake.json
 ├── requirements.txt
 ├── LICENSE                       # Apache-2.0
 └── README.md
