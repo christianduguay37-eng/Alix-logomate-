@@ -1,0 +1,6 @@
+# Core local runtime (Organe 2 — 100 % CPU, 0 GPU, 0 PyTorch required)
+numpy>=1.26.0
+
+# Optional: Organe 1 (Noyau Nodal Kuramoto-Chladni) & Organe 3 (RWKV-7 G1 2.9B LoRA on GPU)
+# Install separately on GPU / Colab:
+#   pip install torch transformers peft flash-linear-attention accelerate huggingface_hub

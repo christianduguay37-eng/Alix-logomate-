@@ -1,0 +1,290 @@
+{
+  "params": {
+    "transformer": 2774468,
+    "alix_nodal_v2": 2583627
+  },
+  "arenas": {
+    "Val ID (A1+A2+A4)": {
+      "transformer": {
+        "n": 1402,
+        "verdict_acc": 86.59058487874465,
+        "entity_acc": 48.14550641940085,
+        "exact_acc": 44.79315263908702,
+        "prouve_exact_acc": 18.67704280155642
+      },
+      "nodal_adapt": {
+        "n": 1402,
+        "verdict_acc": 100.0,
+        "entity_acc": 100.0,
+        "exact_acc": 100.0,
+        "prouve_exact_acc": 100.0,
+        "w_prouve": 0.00034620538015979593,
+        "w_non_prouve": 20.64698325056299,
+        "phi_mean": 0.5377630890691162,
+        "chi_mean": 0.4253459139574271,
+        "steps_mean": 8.122681883024251
+      },
+      "nodal_full": {
+        "n": 1402,
+        "verdict_acc": 100.0,
+        "entity_acc": 100.0,
+        "exact_acc": 100.0,
+        "prouve_exact_acc": 100.0,
+        "w_prouve": 1.7567600993835044e-05,
+        "w_non_prouve": 20.646655085144644,
+        "phi_mean": 0.5375069945030307,
+        "chi_mean": 0.41994652802525845,
+        "steps_mean": 14.0
+      },
+      "diff_prouve_pts": 81.32295719844358
+    },
+    "Ar\u00e8ne 1 OOD depth=6": {
+      "transformer": {
+        "n": 400,
+        "verdict_acc": 71.75,
+        "entity_acc": 30.0,
+        "exact_acc": 21.5,
+        "prouve_exact_acc": 4.385964912280702
+      },
+      "nodal_adapt": {
+        "n": 400,
+        "verdict_acc": 100.0,
+        "entity_acc": 100.0,
+        "exact_acc": 100.0,
+        "prouve_exact_acc": 100.0,
+        "w_prouve": 0.001178603591445911,
+        "w_non_prouve": 16.06827477383059,
+        "phi_mean": 0.5417682367563248,
+        "chi_mean": 0.4160497033596039,
+        "steps_mean": 11.89
+      },
+      "nodal_full": {
+        "n": 400,
+        "verdict_acc": 100.0,
+        "entity_acc": 100.0,
+        "exact_acc": 100.0,
+        "prouve_exact_acc": 100.0,
+        "w_prouve": 1.8172359456289805e-05,
+        "w_non_prouve": 16.06827477383059,
+        "phi_mean": 0.5417672875523567,
+        "chi_mean": 0.4156465294957161,
+        "steps_mean": 20.0
+      },
+      "diff_prouve_pts": 95.6140350877193
+    },
+    "Ar\u00e8ne 1 OOD depth=8": {
+      "transformer": {
+        "n": 400,
+        "verdict_acc": 69.5,
+        "entity_acc": 38.75,
+        "exact_acc": 27.0,
+        "prouve_exact_acc": 4.784688995215311
+      },
+      "nodal_adapt": {
+        "n": 400,
+        "verdict_acc": 100.0,
+        "entity_acc": 100.0,
+        "exact_acc": 100.0,
+        "prouve_exact_acc": 100.0,
+        "w_prouve": 0.0023543798526510615,
+        "w_non_prouve": 14.13969396546249,
+        "phi_mean": 0.5470859811455011,
+        "chi_mean": 0.4169042293727398,
+        "steps_mean": 15.56
+      },
+      "nodal_full": {
+        "n": 400,
+        "verdict_acc": 100.0,
+        "entity_acc": 100.0,
+        "exact_acc": 100.0,
+        "prouve_exact_acc": 100.0,
+        "w_prouve": 2.0450055236807294e-05,
+        "w_non_prouve": 14.13969396546249,
+        "phi_mean": 0.5470609344542027,
+        "chi_mean": 0.4167655046284199,
+        "steps_mean": 26.0
+      },
+      "diff_prouve_pts": 95.2153110047847
+    },
+    "Ar\u00e8ne 1 OOD depth=10": {
+      "transformer": {
+        "n": 400,
+        "verdict_acc": 66.0,
+        "entity_acc": 38.25,
+        "exact_acc": 26.5,
+        "prouve_exact_acc": 1.82648401826484
+      },
+      "nodal_adapt": {
+        "n": 400,
+        "verdict_acc": 100.0,
+        "entity_acc": 100.0,
+        "exact_acc": 100.0,
+        "prouve_exact_acc": 100.0,
+        "w_prouve": 0.0032078434219349975,
+        "w_non_prouve": 13.643734710651207,
+        "phi_mean": 0.5459956487268209,
+        "chi_mean": 0.41518344908952715,
+        "steps_mean": 18.73
+      },
+      "nodal_full": {
+        "n": 400,
+        "verdict_acc": 100.0,
+        "entity_acc": 100.0,
+        "exact_acc": 100.0,
+        "prouve_exact_acc": 100.0,
+        "w_prouve": 2.3372187852603277e-05,
+        "w_non_prouve": 13.643734710651207,
+        "phi_mean": 0.5459721030294895,
+        "chi_mean": 0.415047592073679,
+        "steps_mean": 34.0
+      },
+      "diff_prouve_pts": 98.17351598173516
+    },
+    "Ar\u00e8ne 1 OOD depth=12": {
+      "transformer": {
+        "n": 400,
+        "verdict_acc": 61.0,
+        "entity_acc": 46.5,
+        "exact_acc": 32.0,
+        "prouve_exact_acc": 1.0256410256410255
+      },
+      "nodal_adapt": {
+        "n": 400,
+        "verdict_acc": 100.0,
+        "entity_acc": 100.0,
+        "exact_acc": 100.0,
+        "prouve_exact_acc": 100.0,
+        "w_prouve": 0.0030991940430771464,
+        "w_non_prouve": 12.977908547331648,
+        "phi_mean": 0.5551527838408947,
+        "chi_mean": 0.41327088057994843,
+        "steps_mean": 24.66
+      },
+      "nodal_full": {
+        "n": 400,
+        "verdict_acc": 100.0,
+        "entity_acc": 100.0,
+        "exact_acc": 100.0,
+        "prouve_exact_acc": 100.0,
+        "w_prouve": 2.650227334248857e-05,
+        "w_non_prouve": 12.977908547331648,
+        "phi_mean": 0.5551403988897801,
+        "chi_mean": 0.4131783354282379,
+        "steps_mean": 42.0
+      },
+      "diff_prouve_pts": 98.97435897435898
+    },
+    "Ar\u00e8ne 2 OOD Four Micro-Onde (d=4)": {
+      "transformer": {
+        "n": 400,
+        "verdict_acc": 86.0,
+        "entity_acc": 50.0,
+        "exact_acc": 50.0,
+        "prouve_exact_acc": 14.163090128755364
+      },
+      "nodal_adapt": {
+        "n": 400,
+        "verdict_acc": 100.0,
+        "entity_acc": 100.0,
+        "exact_acc": 100.0,
+        "prouve_exact_acc": 100.0,
+        "w_prouve": 0.0005239877403142179,
+        "w_non_prouve": 12.04195429699021,
+        "phi_mean": 0.5146295370161533,
+        "chi_mean": 0.4243044900894165,
+        "steps_mean": 9.8275
+      },
+      "nodal_full": {
+        "n": 400,
+        "verdict_acc": 100.0,
+        "entity_acc": 100.0,
+        "exact_acc": 100.0,
+        "prouve_exact_acc": 100.0,
+        "w_prouve": 2.6055377711287886e-05,
+        "w_non_prouve": 12.041485029189094,
+        "phi_mean": 0.5146231555193662,
+        "chi_mean": 0.424228153526783,
+        "steps_mean": 20.0
+      },
+      "diff_prouve_pts": 85.83690987124464
+    },
+    "Ar\u00e8ne 4 OOD Raccordeur R0 DURCI": {
+      "transformer": {
+        "n": 400,
+        "verdict_acc": 100.0,
+        "entity_acc": 53.25,
+        "exact_acc": 53.25,
+        "prouve_exact_acc": 15.0
+      },
+      "nodal_adapt": {
+        "n": 400,
+        "verdict_acc": 100.0,
+        "entity_acc": 100.0,
+        "exact_acc": 100.0,
+        "prouve_exact_acc": 100.0,
+        "w_prouve": 0.0024088274608154527,
+        "w_non_prouve": 17.414450499746536,
+        "phi_mean": 0.5419121266156435,
+        "chi_mean": 0.43020429357886314,
+        "steps_mean": 15.0625
+      },
+      "nodal_full": {
+        "n": 400,
+        "verdict_acc": 100.0,
+        "entity_acc": 100.0,
+        "exact_acc": 100.0,
+        "prouve_exact_acc": 100.0,
+        "w_prouve": 2.595878121693121e-05,
+        "w_non_prouve": 17.414450499746536,
+        "phi_mean": 0.5418937336653471,
+        "chi_mean": 0.4300693112611771,
+        "steps_mean": 26.0
+      },
+      "diff_prouve_pts": 85.0
+    }
+  },
+  "adaptive_depth": {
+    "k=1": {
+      "exact_acc": 100.0,
+      "prouve_exact_acc": 100.0,
+      "steps_mean": 21.29,
+      "w_prouve": 8.288576145370174e-05
+    },
+    "k=2": {
+      "exact_acc": 100.0,
+      "prouve_exact_acc": 100.0,
+      "steps_mean": 21.86,
+      "w_prouve": 0.00020685167671543686
+    },
+    "k=4": {
+      "exact_acc": 100.0,
+      "prouve_exact_acc": 100.0,
+      "steps_mean": 23.125,
+      "w_prouve": 0.00035433349401893223
+    },
+    "k=8": {
+      "exact_acc": 100.0,
+      "prouve_exact_acc": 100.0,
+      "steps_mean": 22.02,
+      "w_prouve": 0.002393058377427158
+    },
+    "k=12": {
+      "exact_acc": 100.0,
+      "prouve_exact_acc": 100.0,
+      "steps_mean": 21.06,
+      "w_prouve": 0.0028992989988429313
+    }
+  },
+  "arena3_mmap_1shot": {
+    "distractors_in_mmap": 80,
+    "M_pos_avant_OUVERT_pct": 100.0,
+    "M_pos_1shot_exact_pct": 100.0,
+    "M_neg_avant_OUVERT_pct": 100.0,
+    "M_neg_regle_du_feu_exact_pct": 100.0,
+    "val_id_avant": 100.0,
+    "val_id_apres_mmap": 100.0,
+    "oubli_catastrophique_pts": 0.0,
+    "transformer_gele_mpos_exact_pct": 12.0,
+    "transformer_gele_mneg_exact_pct": 15.666666666666666
+  }
+}

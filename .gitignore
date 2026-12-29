@@ -1,0 +1,32 @@
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+.venv/
+venv/
+.pytest_cache/
+
+# Model weights, checkpoints & large binary artifacts
+*.pt
+*.pth
+*.bin
+*.gguf
+*.safetensors
+*.npz
+*.npy
+*.laser
+
+# Live local memory substrates & runtime temp folders
+*.mmap
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+_test_substrat_tmp/
+substrat_vivant/
+Resultats_*/
+
+# OS / IDE
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

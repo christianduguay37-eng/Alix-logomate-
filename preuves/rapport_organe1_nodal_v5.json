@@ -1,0 +1,218 @@
+{
+  "version": "organe_a_v5",
+  "params": 3053181,
+  "suites": {
+    "Val OOV Globale (7 modes · n=400 · 16 dist)": {
+      "exact": 93.0,
+      "copy_oov": 97.73462783171522,
+      "v_acc": 95.0,
+      "i_acc": 99.0,
+      "op_acc": 94.54545454545455,
+      "w_P": 0.01570181742054087,
+      "w_N": 2.447528455212638,
+      "by_mode": {
+        "M1_recall_mpos": {
+          "n": 42,
+          "exact": 100.0,
+          "copy": 100.0,
+          "v_acc": 100.0,
+          "i_acc": 100.0,
+          "w_P": 6.381575067713303e-05,
+          "w_N": null
+        },
+        "M1_recall_ouvert": {
+          "n": 26,
+          "exact": 88.46153846153847,
+          "copy": 96.15384615384616,
+          "v_acc": 88.46153846153847,
+          "i_acc": 88.46153846153847,
+          "w_P": null,
+          "w_N": 3.1465245091284695
+        },
+        "M1_teach_mpos": {
+          "n": 23,
+          "exact": 100.0,
+          "copy": 100.0,
+          "v_acc": 100.0,
+          "i_acc": 100.0,
+          "w_P": 2.4867004531583717e-05,
+          "w_N": null
+        },
+        "M2_dilemma_burned": {
+          "n": 29,
+          "exact": 86.20689655172414,
+          "copy": 96.55172413793103,
+          "v_acc": 89.65517241379311,
+          "i_acc": 100.0,
+          "w_P": 0.009540609411236927,
+          "w_N": null
+        },
+        "M2_dilemma_ouvert": {
+          "n": 36,
+          "exact": 77.77777777777777,
+          "copy": 100.0,
+          "v_acc": 77.77777777777777,
+          "i_acc": 100.0,
+          "w_P": null,
+          "w_N": 1.5643354684569002
+        },
+        "M2_teach_mneg": {
+          "n": 25,
+          "exact": 100.0,
+          "copy": 100.0,
+          "v_acc": 100.0,
+          "i_acc": 100.0,
+          "w_P": null,
+          "w_N": 2.4614587688446044
+        },
+        "M3_chain": {
+          "n": 64,
+          "exact": 98.4375,
+          "copy": 97.05882352941177,
+          "v_acc": 100.0,
+          "i_acc": 100.0,
+          "w_P": 0.0014816381862521452,
+          "w_N": 2.6448812464872997
+        },
+        "M4_anti_hallu": {
+          "n": 30,
+          "exact": 100.0,
+          "copy": 100.0,
+          "v_acc": 100.0,
+          "i_acc": 100.0,
+          "w_P": null,
+          "w_N": 2.66833412249883
+        },
+        "M5_tool_op": {
+          "n": 55,
+          "exact": 89.0909090909091,
+          "copy": 94.54545454545455,
+          "v_acc": 100.0,
+          "i_acc": 100.0,
+          "w_P": 3.055044453503797e-05,
+          "w_N": null
+        },
+        "M6_conv_pro": {
+          "n": 14,
+          "exact": 100.0,
+          "copy": 100.0,
+          "v_acc": 100.0,
+          "i_acc": 100.0,
+          "w_P": 2.3449552112911727e-05,
+          "w_N": null
+        },
+        "M6_conv_refute": {
+          "n": 4,
+          "exact": 25.0,
+          "copy": 100.0,
+          "v_acc": 25.0,
+          "i_acc": 100.0,
+          "w_P": null,
+          "w_N": 0.14794754665831533
+        },
+        "M6_conv_true": {
+          "n": 7,
+          "exact": 71.42857142857143,
+          "copy": 100.0,
+          "v_acc": 71.42857142857143,
+          "i_acc": 100.0,
+          "w_P": 0.06951678635050484,
+          "w_N": null
+        },
+        "M7_dirty_hit": {
+          "n": 20,
+          "exact": 95.0,
+          "copy": 95.0,
+          "v_acc": 95.0,
+          "i_acc": 95.0,
+          "w_P": 0.13491377278387517,
+          "w_N": null
+        },
+        "M7_dirty_miss": {
+          "n": 25,
+          "exact": 100.0,
+          "copy": 100.0,
+          "v_acc": 100.0,
+          "i_acc": 100.0,
+          "w_P": null,
+          "w_N": 2.844582941532135
+        }
+      }
+    },
+    "Anti-Hallucination Pur (4A/4B + Villes QC)": {
+      "exact": 99.33333333333333,
+      "copy_oov": 100.0,
+      "v_acc": 99.33333333333333,
+      "i_acc": 99.33333333333333,
+      "op_acc": 100.0,
+      "w_P": 0.0,
+      "w_N": 5.564664562780332
+    },
+    "Actions PC (6 ops explicites + Chemins OOV)": {
+      "exact": 84.66666666666667,
+      "copy_oov": 90.0,
+      "v_acc": 100.0,
+      "i_acc": 97.33333333333333,
+      "op_acc": 97.33333333333333,
+      "w_P": 0.00010943838672877367,
+      "w_N": 0.0
+    },
+    "Logs Sales & Paragraphes Continus (OOD)": {
+      "exact": 97.33333333333333,
+      "copy_oov": 97.33333333333333,
+      "v_acc": 99.33333333333333,
+      "i_acc": 99.33333333333333,
+      "op_acc": 100.0,
+      "w_P": 0.038533413181246416,
+      "w_N": 3.162558667753872
+    },
+    "Raisonnement Naturel OOD depth=6 + OOV": {
+      "exact": 97.33333333333333,
+      "copy_oov": 97.70114942528735,
+      "v_acc": 98.66666666666667,
+      "i_acc": 100.0,
+      "op_acc": 100.0,
+      "w_P": 0.0007190453153720457,
+      "w_N": 1.9678853933936995
+    },
+    "Raisonnement Naturel OOD depth=8 + OOV": {
+      "exact": 97.33333333333333,
+      "copy_oov": 97.46835443037975,
+      "v_acc": 98.66666666666667,
+      "i_acc": 100.0,
+      "op_acc": 100.0,
+      "w_P": 0.0004037427872067901,
+      "w_N": 1.8623095012046922
+    }
+  },
+  "mmap_ladder": {
+    "80": {
+      "n_dist": 80,
+      "M_pos_avant_OUVERT_pct": 93.33333333333333,
+      "M_pos_1shot_exact_OOV_pct": 100.0,
+      "M_neg_avant_OUVERT_pct": 100.0,
+      "M_neg_1shot_exact_OOV_pct": 95.0,
+      "sim_true_mean": 0.6773346583048503,
+      "sim_dist_max_mean": 0.19918930754065514
+    },
+    "500": {
+      "n_dist": 500,
+      "M_pos_avant_OUVERT_pct": 90.0,
+      "M_pos_1shot_exact_OOV_pct": 100.0,
+      "M_neg_avant_OUVERT_pct": 100.0,
+      "M_neg_1shot_exact_OOV_pct": 95.0,
+      "sim_true_mean": 0.6773346583048503,
+      "sim_dist_max_mean": 0.2571805439889431
+    },
+    "2000": {
+      "n_dist": 2000,
+      "M_pos_avant_OUVERT_pct": 90.0,
+      "M_pos_1shot_exact_OOV_pct": 100.0,
+      "M_neg_avant_OUVERT_pct": 98.33333333333333,
+      "M_neg_1shot_exact_OOV_pct": 95.0,
+      "sim_true_mean": 0.6773346622784933,
+      "sim_dist_max_mean": 0.2805985748767853
+    }
+  },
+  "oubli_catastrophique_pts": 0.0
+}
