@@ -115,9 +115,9 @@ Moteur forgé en C99 pur ([`organe3_parole_rwkv7/alix_rwkv7_laser.c`](organe3_pa
 |---|---|
 | **Ouverture `mmap` (zéro copie RAM)** | **`480.6 ms`** |
 | **Parité Tokenizer World vs `fla-hub`** | **`25 / 25` (100 % exact)** |
-| **Parité Mathématique C99 vs PyTorch L4** | **`6 / 6` tokens 100 % EXACTS** (`max_logit_err = 0.269`, step 2 `err = 0.000`) |
-| **Vitesse Décodage CPU pur (`Q8` AVX2/FMA)** | **`12.2 – 14.20 tok/s`** (~`46 Go/s` de bande passante soutenue) |
-| **Empreinte d'état récurrent $O(1)$** | **`21.63 Mo` constants** — cache système bit-exact (`prefill 19.44 s → 6.91 s`, **2.8× plus rapide**, 0 KV-cache) |
+| **Parité Mathématique C99 vs PyTorch L4** | **`6 / 6` tokens 100 % EXACTS** (`err = 0.018` au pas 0, `max_logit_err = 0.306`) |
+| **Vitesse Hyper-Laser v2.2 (`B=16` GEMM + LoRA/40 têtes parallèles)** | **Prefill `56.9 tok/s`** (`×4.7` vs v1) · **Décodage `16.62 tok/s` (`Q8`, `3.24 Go`) / `20.48 tok/s` (`Q4_0`, `2.23 Go`)** |
+| **Empreinte d'état récurrent $O(1)$** | **`21.63 Mo` constants** — cache système bit-exact (`2.8×` moins de prefill à chaque tour, 0 KV-cache) |
 | **Examen Live 7 Tours (`Organe 2 .mmap × Organe 3 Laser C99`)** | Salutation nette (`0` fuite de tour), `<OP_JSON>` en `0.00 s`, auto-distillation `RAM` + `SSD` (`GRAVE_NOUVEAU`), croisement `RAM ↔ SSD` hors-ligne (`PROUVE`, `cross=True`), Règle du Feu `REFUTE` hors-ligne, Anti-Pollution `Rimouski EPHEMERE` (`delta = 0`, `0` collision `Rimosol-1924`) |
 
 ---

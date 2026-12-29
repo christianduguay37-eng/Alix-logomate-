@@ -35,6 +35,7 @@ _STOP_MARKERS = (
     "\ufffd",
     "Question de Christian :",
     "Question de l'utilisateur :",
+    "\n\nQuestion de",
     "Sujet :",
     "\n\nUser:",
     "\nUser:",
@@ -101,6 +102,8 @@ class AlixRwkv7LaserEngine:
         self.dll.rwkv7_laser_load_state.restype = ctypes.c_int
         self.dll.rwkv7_laser_forward.argtypes = [ctypes.c_void_p, ctypes.c_int, ctypes.c_int]
         self.dll.rwkv7_laser_forward.restype = ctypes.POINTER(ctypes.c_float)
+        self.dll.rwkv7_laser_prefill.argtypes = [ctypes.c_void_p, ctypes.POINTER(ctypes.c_int), ctypes.c_int, ctypes.c_int]
+        self.dll.rwkv7_laser_prefill.restype = ctypes.POINTER(ctypes.c_float)
         self.dll.rwkv7_laser_close.argtypes = [ctypes.c_void_p]
 
         self.ctx = self.dll.rwkv7_laser_open(str(self.laser_path).encode("utf-8"), int(n_threads))
@@ -116,6 +119,15 @@ class AlixRwkv7LaserEngine:
     def forward_token(self, token_id: int, compute_logits: bool = True) -> np.ndarray | None:
         ptr = self.dll.rwkv7_laser_forward(self.ctx, int(token_id), 1 if compute_logits else 0)
         if not compute_logits or not ptr:
+            return None
+        return np.ctypeslib.as_array(ptr, shape=(self.vocab_size,))
+
+    def prefill_tokens(self, token_ids: list[int], compute_last_logits: bool = True) -> np.ndarray | None:
+        if not token_ids:
+            return None
+        arr = (ctypes.c_int * len(token_ids))(*token_ids)
+        ptr = self.dll.rwkv7_laser_prefill(self.ctx, arr, len(token_ids), 1 if compute_last_logits else 0)
+        if not compute_last_logits or not ptr:
             return None
         return np.ctypeslib.as_array(ptr, shape=(self.vocab_size,))
 
@@ -144,8 +156,7 @@ class AlixRwkv7LaserEngine:
             else:
                 pref_ids = self.tokenizer.encode(prefix_txt)
                 self.reset()
-                for tid in pref_ids:
-                    self.forward_token(tid, compute_logits=False)
+                self.prefill_tokens(pref_ids, compute_last_logits=False)
                 state_buf = (ctypes.c_uint8 * self.state_bytes)()
                 self.dll.rwkv7_laser_save_state(self.ctx, ctypes.byref(state_buf))
                 self._sys_state_cache[prefix_txt] = (pref_ids, state_buf)
@@ -157,9 +168,7 @@ class AlixRwkv7LaserEngine:
             total_prompt_tokens = len(ids_to_run)
             self.reset()
 
-        for tid in ids_to_run[:-1]:
-            self.forward_token(tid, compute_logits=False)
-        logits = self.forward_token(ids_to_run[-1], compute_logits=True)
+        logits = self.prefill_tokens(ids_to_run, compute_last_logits=True)
         t_pf = time.perf_counter()
 
         gen_ids: list[int] = []
@@ -258,12 +267,10 @@ def run_parity_test(laser_path: pathlib.Path, vocab_path: pathlib.Path, spec_pat
     if not tok_match:
         print(f"   local={ids_local}\n   ref  ={ids_ref}")
 
-    # 2) Prefill + 6 tokens de référence
+    # 2) Prefill batché + 6 tokens de référence
     eng.reset()
     t_pf0 = time.perf_counter()
-    for tid in ids_ref[:-1]:
-        eng.forward_token(tid, compute_logits=False)
-    logits = eng.forward_token(ids_ref[-1], compute_logits=True)
+    logits = eng.prefill_tokens(ids_ref, compute_last_logits=True)
     t_pf1 = time.perf_counter()
     print(f"⚡ Prefill {len(ids_ref)} tokens en {(t_pf1-t_pf0)*1000:.1f} ms ({len(ids_ref)/(t_pf1-t_pf0):.2f} tok/s)")
 

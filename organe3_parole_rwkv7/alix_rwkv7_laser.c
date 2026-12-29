@@ -1,8 +1,8 @@
 /*
- * Alix-Logomate — Moteur Natif Laser RWKV-7 G1 2.9B (C99 + AVX2/FMA + ThreadPool Windows + mmap)
- * 100 % 0-Transformer · 0 attention QKV · 0 KV-cache · 0 llama.cpp · 0 PyTorch · État O(1) constant (~21 Mo)
+ * Alix-Logomate — Moteur Natif Laser v2 TURBO RWKV-7 G1 2.9B
+ * (C99 + AVX2/FMA int8xint8 maddubs + Batched GEMM Prefill B=16 + Q8 & Q4_0 bloc-32 + Spin-Barrier + mmap)
  *
- * Format binaire souverain `ALIXRW7\x01` (`alix_rwkv7_2.9b_q8.laser`, 64-byte aligned, mmap instantané).
+ * 100 % 0-Transformer · 0 attention QKV · 0 KV-cache · 0 llama.cpp · 0 PyTorch · État O(1) constant (21.63 Mo)
  *
  * Compilation Windows (zig cc) :
  *   zig cc -O3 -mavx2 -mfma -mf16c -shared -o alix_rwkv7_laser.dll alix_rwkv7_laser.c
@@ -24,14 +24,17 @@
 #endif
 
 #define MAX_THREADS 16
+#define BATCH_MAX   16
 #define RWKV7_DECAY_SCALE (-0.6065306597126334f)
 
+/* kind: 1 = Q8 par ligne (sc[R], q8[R*C]), 2 = Q4_0 bloc-32 (sc[R*(C/32)], q4[R*(C/2)]) */
 typedef struct {
-    const float  *sc;   /* [R] */
-    const int8_t *q8;   /* [R * C] */
+    int kind;
     int R;
     int C;
-} Q8Mat;
+    const float   *sc;
+    const uint8_t *data;
+} QMat;
 
 typedef struct {
     const float *w0;    /* [rank * D] */
@@ -42,31 +45,18 @@ typedef struct {
 } F32LoRA;
 
 typedef struct {
-    /* pre_norm (uniquement couche 0) */
     const float *pre_norm_w, *pre_norm_b;
-
-    /* attn_norm */
     const float *attn_norm_w, *attn_norm_b;
-
-    /* token shift mixing */
     const float *x_r, *x_w, *x_k, *x_v, *x_a, *x_g;
-
-    /* projections Q8 */
-    Q8Mat r_proj, k_proj, v_proj, o_proj;
-
-    /* LoRAs FP32 */
+    QMat r_proj, k_proj, v_proj, o_proj;
     F32LoRA w_lora, a_lora, g_lora;
     int has_v_lora;
     F32LoRA v_lora;
-
-    /* vecteurs RWKV-7 */
     const float *k_k, *k_a, *r_k;
     const float *g_norm_w, *g_norm_b;
-
-    /* FFN */
     const float *ffn_norm_w, *ffn_norm_b;
     const float *ffn_x_k;
-    Q8Mat ffn_key, ffn_value;
+    QMat ffn_key, ffn_value;
 } LayerW;
 
 typedef struct LaserRwkv7Ctx LaserRwkv7Ctx;
@@ -80,13 +70,11 @@ typedef struct {
 } Worker;
 
 struct LaserRwkv7Ctx {
-    /* Mapping mmap */
     HANDLE hFile;
     HANDLE hMap;
     const uint8_t *base;
     size_t file_size;
 
-    /* Hyperparamètres */
     int vocab_size;
     int D;          /* 2560 */
     int I;          /* 10240 */
@@ -97,33 +85,46 @@ struct LaserRwkv7Ctx {
     float norm_eps;
     float g_norm_eps;
 
-    /* Poids globaux */
-    Q8Mat embeddings;
-    Q8Mat lm_head;
+    QMat embeddings;
+    QMat lm_head;
     const float *final_norm_w, *final_norm_b;
     LayerW *layers;
 
-    /* État récurrent O(1) constant (indépendant de la longueur de séquence!) */
+    /* État O(1) constant */
     float *conv_state;  /* [L * D] */
     float *ffn_state;   /* [L * D] */
-    float *rec_state;   /* [L * H * K * K] = 20.97 Mo */
+    float *rec_state;   /* [L * H * K * K] */
 
-    /* Buffers scratch (zéro malloc en inférence) */
-    float *x, *xn, *delta, *v_first;
-    float *xr, *xw, *xk, *xv, *xa, *xg;
-    float *r, *w, *k, *v, *a, *g, *kk, *o, *tmp_d;
-    float *lora_buf;    /* [max(r_w, r_a, r_v, r_g)] */
-    float *ff_buf;      /* [I] */
+    /* Scratch batché jusqu'à BATCH_MAX (16) tokens à la fois */
+    float *bx;          /* [B * D] */
+    float *bxn;         /* [B * D] */
+    float *bv_first;    /* [B * D] */
+    float *bxr, *bxw, *bxk, *bxv, *bxa, *bxg; /* [B * D] */
+    float *br, *bw, *bk, *bv, *ba, *bg, *bkk, *bo, *btmp; /* [B * D] */
+    float *blora;       /* [MAX_THREADS * max_r] buffer privé par thread ! */
+    float *blora_mid;   /* [4 * max_r] pour decode B=1 parallèle */
+    int    max_r;
+    float *bff;         /* [B * I] */
     float *logits;      /* [vocab_size] */
 
-    /* Thread pool */
+    /* Vecteurs d'activation quantifiés bloc-32 pour AVX2 int8xint8 maddubs (jusqu'à B x I) */
+    int8_t *qx_data;    /* [B * I] aligné 64 */
+    float  *qx_sc;      /* [B * (I/32)] aligné 64 */
+
+    /* Pool de threads Windows sans aucune race condition (evStart/evDone) + chrono interne */
     int n_threads;
     Worker workers[MAX_THREADS];
-    volatile int stop_flag;
-    int job_kind; /* 0 = Q8 matvec */
-    const Q8Mat *job_mat;
-    const float *job_x;
-    float *job_y;
+    volatile LONG stop_flag;
+    double prof_ms[6]; /* 0:proj_rkv, 1:lora_rec, 2:o_proj, 3:ffn, 4:lm_head, 5:total */
+
+    /* Descripteur du job courant */
+    int           job_type;       /* 0=QMat, 1=LoRA prefill (par b), 2=LoRA B=1 w0, 3=LoRA B=1 w2, 4=40 têtes RWKV-7 (par h) */
+    const QMat   *job_mat;
+    const int8_t *job_qx;
+    const float  *job_qsc;
+    float        *job_y;
+    int           job_B;
+    int           job_layer;
 };
 
 /* ---------------- Parseur minimaliste d'en-tête JSON ALIXRW7 ---------------- */
@@ -147,8 +148,8 @@ static int parse_int_after(const char *p, const char *key, int *out) {
     return 1;
 }
 
-static int find_tensor(const char *hdr, const uint8_t *data_base, const char *tname,
-                       int *is_q8, uint64_t *off, uint64_t *sc_off) {
+/* kind: 0 = f32, 1 = q8, 2 = q4 */
+static int find_tensor(const char *hdr, const char *tname, int *kind, uint64_t *off, uint64_t *sc_off) {
     char pat[256];
     snprintf(pat, sizeof(pat), "\"name\":\"%s\"", tname);
     const char *p = strstr(hdr, pat);
@@ -161,39 +162,38 @@ static int find_tensor(const char *hdr, const uint8_t *data_base, const char *tn
     memcpy(obj, p, len);
     obj[len] = '\0';
 
-    *is_q8 = (strstr(obj, "\"dtype\":\"q8\"") != NULL) ? 1 : 0;
+    if (strstr(obj, "\"dtype\":\"q8\"")) *kind = 1;
+    else if (strstr(obj, "\"dtype\":\"q4\"")) *kind = 2;
+    else *kind = 0;
+
     if (!parse_u64_after(obj, "\"offset\":", off)) return 0;
     *sc_off = 0;
-    if (*is_q8) {
+    if (*kind != 0) {
         if (!parse_u64_after(obj, "\"scale_offset\":", sc_off)) return 0;
     }
-    (void)data_base;
     return 1;
 }
 
 static const float *load_f32_tensor(const char *hdr, const uint8_t *data_base, const char *tname) {
-    int is_q8 = 0;
+    int kind = 0;
     uint64_t off = 0, sc_off = 0;
-    if (!find_tensor(hdr, data_base, tname, &is_q8, &off, &sc_off) || is_q8) {
-        return NULL;
-    }
+    if (!find_tensor(hdr, tname, &kind, &off, &sc_off) || kind != 0) return NULL;
     return (const float *)(data_base + off);
 }
 
-static int load_q8_tensor(const char *hdr, const uint8_t *data_base, const char *tname, int R, int C, Q8Mat *out) {
-    int is_q8 = 0;
+static int load_q_tensor(const char *hdr, const uint8_t *data_base, const char *tname, int R, int C, QMat *out) {
+    int kind = 0;
     uint64_t off = 0, sc_off = 0;
-    if (!find_tensor(hdr, data_base, tname, &is_q8, &off, &sc_off) || !is_q8) {
-        return 0;
-    }
+    if (!find_tensor(hdr, tname, &kind, &off, &sc_off) || kind == 0) return 0;
+    out->kind = kind;
     out->R = R;
     out->C = C;
     out->sc = (const float *)(data_base + sc_off);
-    out->q8 = (const int8_t *)(data_base + off);
+    out->data = data_base + off;
     return 1;
 }
 
-/* ---------------- Primitives Math AVX2 + FMA ---------------- */
+/* ---------------- Primitives AVX2 + FMA + int8xint8 maddubs ---------------- */
 
 static inline float hsum256_ps(__m256 v) {
     __m128 lo = _mm256_castps256_ps128(v);
@@ -202,35 +202,6 @@ static inline float hsum256_ps(__m256 v) {
     s4 = _mm_hadd_ps(s4, s4);
     s4 = _mm_hadd_ps(s4, s4);
     return _mm_cvtss_f32(s4);
-}
-
-static inline float dot_q8_f32_avx2(const int8_t *q, const float *x, int n) {
-    __m256 acc0 = _mm256_setzero_ps();
-    __m256 acc1 = _mm256_setzero_ps();
-    __m256 acc2 = _mm256_setzero_ps();
-    __m256 acc3 = _mm256_setzero_ps();
-    int i = 0;
-    for (; i + 32 <= n; i += 32) {
-        __m256 qf0 = _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(_mm_loadl_epi64((const __m128i *)(q + i))));
-        acc0 = _mm256_fmadd_ps(qf0, _mm256_loadu_ps(x + i), acc0);
-
-        __m256 qf1 = _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(_mm_loadl_epi64((const __m128i *)(q + i + 8))));
-        acc1 = _mm256_fmadd_ps(qf1, _mm256_loadu_ps(x + i + 8), acc1);
-
-        __m256 qf2 = _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(_mm_loadl_epi64((const __m128i *)(q + i + 16))));
-        acc2 = _mm256_fmadd_ps(qf2, _mm256_loadu_ps(x + i + 16), acc2);
-
-        __m256 qf3 = _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(_mm_loadl_epi64((const __m128i *)(q + i + 24))));
-        acc3 = _mm256_fmadd_ps(qf3, _mm256_loadu_ps(x + i + 24), acc3);
-    }
-    for (; i + 8 <= n; i += 8) {
-        __m256 qf = _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(_mm_loadl_epi64((const __m128i *)(q + i))));
-        acc0 = _mm256_fmadd_ps(qf, _mm256_loadu_ps(x + i), acc0);
-    }
-    acc0 = _mm256_add_ps(_mm256_add_ps(acc0, acc1), _mm256_add_ps(acc2, acc3));
-    float sum = hsum256_ps(acc0);
-    for (; i < n; i++) sum += (float)q[i] * x[i];
-    return sum;
 }
 
 static inline float dot_f32_avx2(const float *a, const float *b, int n) {
@@ -249,10 +220,439 @@ static inline float dot_f32_avx2(const float *a, const float *b, int n) {
     return sum;
 }
 
-static void matvec_q8_range(const Q8Mat *m, const float *x, float *y, int r0, int r1) {
-    const int C = m->C;
+/* Quantifie B vecteurs de taille C (multiple de 32) en int8 bloc-32 (1 float scale / 32 valeurs) */
+static void quantize_activations_b32(const float *X, int B, int C, int8_t *qx_out, float *sc_out) {
+    const int nb = C >> 5;
+    const __m256 vabs_mask = _mm256_castsi256_ps(_mm256_set1_epi32(0x7FFFFFFF));
+    const __m256 vmin_sc = _mm256_set1_ps(1e-12f);
+    (void)vmin_sc;
+    for (int b = 0; b < B; b++) {
+        const float *xb = X + (size_t)b * C;
+        int8_t *qb = qx_out + (size_t)b * C;
+        float  *sb = sc_out + (size_t)b * nb;
+        for (int blk = 0; blk < nb; blk++) {
+            const float *xp = xb + (blk << 5);
+            __m256 v0 = _mm256_loadu_ps(xp +  0);
+            __m256 v1 = _mm256_loadu_ps(xp +  8);
+            __m256 v2 = _mm256_loadu_ps(xp + 16);
+            __m256 v3 = _mm256_loadu_ps(xp + 24);
+            __m256 m01 = _mm256_max_ps(_mm256_and_ps(v0, vabs_mask), _mm256_and_ps(v1, vabs_mask));
+            __m256 m23 = _mm256_max_ps(_mm256_and_ps(v2, vabs_mask), _mm256_and_ps(v3, vabs_mask));
+            __m256 m = _mm256_max_ps(m01, m23);
+            __m128 m4 = _mm_max_ps(_mm256_castps256_ps128(m), _mm256_extractf128_ps(m, 1));
+            m4 = _mm_max_ps(m4, _mm_movehl_ps(m4, m4));
+            m4 = _mm_max_ss(m4, _mm_shuffle_ps(m4, m4, 1));
+            float amax = _mm_cvtss_f32(m4);
+            float sc = (amax > 1e-12f) ? (amax * (1.0f / 127.0f)) : 1e-12f;
+            float inv = (amax > 1e-12f) ? (127.0f / amax) : 0.0f;
+            sb[blk] = sc;
+
+            __m256 vinv = _mm256_set1_ps(inv);
+            __m256i i0 = _mm256_cvtps_epi32(_mm256_mul_ps(v0, vinv));
+            __m256i i1 = _mm256_cvtps_epi32(_mm256_mul_ps(v1, vinv));
+            __m256i i2 = _mm256_cvtps_epi32(_mm256_mul_ps(v2, vinv));
+            __m256i i3 = _mm256_cvtps_epi32(_mm256_mul_ps(v3, vinv));
+
+            /* Pack 32 int32 -> 32 int8 dans l'ordre exact 0..31 */
+            __m256i p01 = _mm256_packs_epi32(i0, i1); /* lanes: [0..3, 8..11 | 4..7, 12..15] */
+            __m256i p23 = _mm256_packs_epi32(i2, i3); /* lanes: [16..19, 24..27 | 20..23, 28..31] */
+            /* Fix lane interleaving */
+            p01 = _mm256_permute4x64_epi64(p01, 0xD8); /* [0..3, 4..7 | 8..11, 12..15] */
+            p23 = _mm256_permute4x64_epi64(p23, 0xD8); /* [16..19, 20..23 | 24..27, 28..31] */
+            __m256i p8 = _mm256_packs_epi16(p01, p23); /* [0..7, 16..23 | 8..15, 24..31] */
+            p8 = _mm256_permute4x64_epi64(p8, 0xD8);   /* [0..7, 8..15 | 16..23, 24..31] = 0..31! */
+            _mm256_storeu_si256((__m256i *)(qb + (blk << 5)), p8);
+        }
+    }
+}
+
+/* Produit scalaire 32 int8 x 32 int8 -> __m256i de 8 int32 (AVX-VNNI vpdpbusd si dispo !) */
+static inline __m256i dot32_i8_i8(__m256i aw, __m256i vw, __m256i vx, __m256i ones16) {
+    __m256i sx = _mm256_sign_epi8(vx, vw);
+#ifdef __AVXVNNI__
+    (void)ones16;
+    return _mm256_dpbusd_epi32(_mm256_setzero_si256(), aw, sx);
+#else
+    __m256i p16 = _mm256_maddubs_epi16(aw, sx);
+    return _mm256_madd_epi16(p16, ones16);
+#endif
+}
+
+/* GEMV / GEMM Q8 (kind==1) : 8 tokens simultanés par bloc en 1 SEULE lecture de W ! */
+static void matmat_q8_range(const QMat *m, const int8_t *qx, const float *qsc, float *Y,
+                            int B, int r0, int r1) {
+    const int C  = m->C;
+    const int nb = C >> 5;
+    const int R  = m->R;
+    const int8_t *W = (const int8_t *)m->data;
+    const __m256i ones16 = _mm256_set1_epi16(1);
+
+    if (B == 1) {
+        int r = r0;
+        for (; r + 1 < r1; r += 2) {
+            const int8_t *w0 = W + (size_t)r * C;
+            const int8_t *w1 = W + (size_t)(r + 1) * C;
+            __m256 acc0 = _mm256_setzero_ps();
+            __m256 acc1 = _mm256_setzero_ps();
+            for (int blk = 0; blk < nb; blk++) {
+                int off = blk << 5;
+                __m256i vx  = _mm256_loadu_si256((const __m256i *)(qx + off));
+                __m256  vsc = _mm256_set1_ps(qsc[blk]);
+
+                __m256i vw0 = _mm256_loadu_si256((const __m256i *)(w0 + off));
+                __m256i aw0 = _mm256_sign_epi8(vw0, vw0);
+                acc0 = _mm256_fmadd_ps(_mm256_cvtepi32_ps(dot32_i8_i8(aw0, vw0, vx, ones16)), vsc, acc0);
+
+                __m256i vw1 = _mm256_loadu_si256((const __m256i *)(w1 + off));
+                __m256i aw1 = _mm256_sign_epi8(vw1, vw1);
+                acc1 = _mm256_fmadd_ps(_mm256_cvtepi32_ps(dot32_i8_i8(aw1, vw1, vx, ones16)), vsc, acc1);
+            }
+            Y[r]     = hsum256_ps(acc0) * m->sc[r];
+            Y[r + 1] = hsum256_ps(acc1) * m->sc[r + 1];
+        }
+        for (; r < r1; r++) {
+            const int8_t *w0 = W + (size_t)r * C;
+            __m256 acc0 = _mm256_setzero_ps();
+            for (int blk = 0; blk < nb; blk++) {
+                int off = blk << 5;
+                __m256i vx  = _mm256_loadu_si256((const __m256i *)(qx + off));
+                __m256i vw0 = _mm256_loadu_si256((const __m256i *)(w0 + off));
+                __m256i aw0 = _mm256_sign_epi8(vw0, vw0);
+                acc0 = _mm256_fmadd_ps(_mm256_cvtepi32_ps(dot32_i8_i8(aw0, vw0, vx, ones16)), _mm256_set1_ps(qsc[blk]), acc0);
+            }
+            Y[r] = hsum256_ps(acc0) * m->sc[r];
+        }
+        return;
+    }
+
+    /* Prefill batché B > 1 : tuile de 64 lignes chaude en cache L2, 4 tokens en registres YMM (0 spill!) */
+    for (int rt = r0; rt < r1; rt += 64) {
+        int rt_end = (rt + 64 < r1) ? (rt + 64) : r1;
+        for (int b0 = 0; b0 < B; b0 += 4) {
+            int bn = (b0 + 4 <= B) ? 4 : (B - b0);
+            if (bn == 4) {
+                const int8_t *x0 = qx + (size_t)(b0 + 0) * C;
+                const int8_t *x1 = qx + (size_t)(b0 + 1) * C;
+                const int8_t *x2 = qx + (size_t)(b0 + 2) * C;
+                const int8_t *x3 = qx + (size_t)(b0 + 3) * C;
+                const float  *s0 = qsc + (size_t)(b0 + 0) * nb;
+                const float  *s1 = qsc + (size_t)(b0 + 1) * nb;
+                const float  *s2 = qsc + (size_t)(b0 + 2) * nb;
+                const float  *s3 = qsc + (size_t)(b0 + 3) * nb;
+                for (int r = rt; r < rt_end; r++) {
+                    const int8_t *wr = W + (size_t)r * C;
+                    const float wsc = m->sc[r];
+                    __m256 a0 = _mm256_setzero_ps(), a1 = _mm256_setzero_ps();
+                    __m256 a2 = _mm256_setzero_ps(), a3 = _mm256_setzero_ps();
+                    for (int blk = 0; blk < nb; blk++) {
+                        int off = blk << 5;
+                        __m256i vw = _mm256_loadu_si256((const __m256i *)(wr + off));
+                        __m256i aw = _mm256_sign_epi8(vw, vw);
+                        a0 = _mm256_fmadd_ps(_mm256_cvtepi32_ps(dot32_i8_i8(aw, vw, _mm256_loadu_si256((const __m256i *)(x0 + off)), ones16)), _mm256_set1_ps(s0[blk]), a0);
+                        a1 = _mm256_fmadd_ps(_mm256_cvtepi32_ps(dot32_i8_i8(aw, vw, _mm256_loadu_si256((const __m256i *)(x1 + off)), ones16)), _mm256_set1_ps(s1[blk]), a1);
+                        a2 = _mm256_fmadd_ps(_mm256_cvtepi32_ps(dot32_i8_i8(aw, vw, _mm256_loadu_si256((const __m256i *)(x2 + off)), ones16)), _mm256_set1_ps(s2[blk]), a2);
+                        a3 = _mm256_fmadd_ps(_mm256_cvtepi32_ps(dot32_i8_i8(aw, vw, _mm256_loadu_si256((const __m256i *)(x3 + off)), ones16)), _mm256_set1_ps(s3[blk]), a3);
+                    }
+                    Y[(size_t)(b0 + 0) * R + r] = hsum256_ps(a0) * wsc;
+                    Y[(size_t)(b0 + 1) * R + r] = hsum256_ps(a1) * wsc;
+                    Y[(size_t)(b0 + 2) * R + r] = hsum256_ps(a2) * wsc;
+                    Y[(size_t)(b0 + 3) * R + r] = hsum256_ps(a3) * wsc;
+                }
+            } else {
+                for (int r = rt; r < rt_end; r++) {
+                    const int8_t *wr = W + (size_t)r * C;
+                    const float wsc = m->sc[r];
+                    for (int b = b0; b < B; b++) {
+                        const int8_t *xb = qx + (size_t)b * C;
+                        const float  *sb = qsc + (size_t)b * nb;
+                        __m256 acc = _mm256_setzero_ps();
+                        for (int blk = 0; blk < nb; blk++) {
+                            int off = blk << 5;
+                            __m256i vw = _mm256_loadu_si256((const __m256i *)(wr + off));
+                            __m256i aw = _mm256_sign_epi8(vw, vw);
+                            acc = _mm256_fmadd_ps(_mm256_cvtepi32_ps(dot32_i8_i8(aw, vw, _mm256_loadu_si256((const __m256i *)(xb + off)), ones16)), _mm256_set1_ps(sb[blk]), acc);
+                        }
+                        Y[(size_t)b * R + r] = hsum256_ps(acc) * wsc;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/* GEMV / GEMM Q4_0 bloc-32 (kind==2) : tuile L2 de 64 lignes, 4 tokens en registres YMM ! */
+static void matmat_q4_range(const QMat *m, const int8_t *qx, const float *qsc, float *Y,
+                            int B, int r0, int r1) {
+    const int C  = m->C;
+    const int nb = C >> 5;
+    const int R  = m->R;
+    const int row_bytes = C >> 1;
+    const uint8_t *W = m->data;
+    const __m256i ones16  = _mm256_set1_epi16(1);
+    const __m256i mask0f  = _mm256_set1_epi8(0x0F);
+    const __m256i offset8 = _mm256_set1_epi8(8);
+
+    if (B == 1) {
+        int r = r0;
+        for (; r + 1 < r1; r += 2) {
+            const uint8_t *w0 = W + (size_t)r * row_bytes;
+            const uint8_t *w1 = W + (size_t)(r + 1) * row_bytes;
+            const float   *ws0 = m->sc + (size_t)r * nb;
+            const float   *ws1 = m->sc + (size_t)(r + 1) * nb;
+            __m256 acc0 = _mm256_setzero_ps();
+            __m256 acc1 = _mm256_setzero_ps();
+            for (int blk = 0; blk < nb; blk++) {
+                int off = blk << 5;
+                int boff = blk << 4;
+                __m256i vx = _mm256_loadu_si256((const __m256i *)(qx + off));
+                float xsc = qsc[blk];
+
+                __m128i p0 = _mm_loadu_si128((const __m128i *)(w0 + boff));
+                __m256i vw0 = _mm256_sub_epi8(_mm256_and_si256(_mm256_inserti128_si256(_mm256_castsi128_si256(p0), _mm_srli_epi16(p0, 4), 1), mask0f), offset8);
+                __m256i aw0 = _mm256_sign_epi8(vw0, vw0);
+                acc0 = _mm256_fmadd_ps(_mm256_cvtepi32_ps(dot32_i8_i8(aw0, vw0, vx, ones16)), _mm256_set1_ps(ws0[blk] * xsc), acc0);
+
+                __m128i p1 = _mm_loadu_si128((const __m128i *)(w1 + boff));
+                __m256i vw1 = _mm256_sub_epi8(_mm256_and_si256(_mm256_inserti128_si256(_mm256_castsi128_si256(p1), _mm_srli_epi16(p1, 4), 1), mask0f), offset8);
+                __m256i aw1 = _mm256_sign_epi8(vw1, vw1);
+                acc1 = _mm256_fmadd_ps(_mm256_cvtepi32_ps(dot32_i8_i8(aw1, vw1, vx, ones16)), _mm256_set1_ps(ws1[blk] * xsc), acc1);
+            }
+            Y[r]     = hsum256_ps(acc0);
+            Y[r + 1] = hsum256_ps(acc1);
+        }
+        for (; r < r1; r++) {
+            const uint8_t *w0 = W + (size_t)r * row_bytes;
+            const float   *ws0 = m->sc + (size_t)r * nb;
+            __m256 acc0 = _mm256_setzero_ps();
+            for (int blk = 0; blk < nb; blk++) {
+                int off = blk << 5;
+                __m256i vx = _mm256_loadu_si256((const __m256i *)(qx + off));
+                __m128i p0 = _mm_loadu_si128((const __m128i *)(w0 + (blk << 4)));
+                __m256i vw0 = _mm256_sub_epi8(_mm256_and_si256(_mm256_inserti128_si256(_mm256_castsi128_si256(p0), _mm_srli_epi16(p0, 4), 1), mask0f), offset8);
+                __m256i aw0 = _mm256_sign_epi8(vw0, vw0);
+                acc0 = _mm256_fmadd_ps(_mm256_cvtepi32_ps(dot32_i8_i8(aw0, vw0, vx, ones16)), _mm256_set1_ps(ws0[blk] * qsc[blk]), acc0);
+            }
+            Y[r] = hsum256_ps(acc0);
+        }
+        return;
+    }
+
+    for (int rt = r0; rt < r1; rt += 64) {
+        int rt_end = (rt + 64 < r1) ? (rt + 64) : r1;
+        for (int b0 = 0; b0 < B; b0 += 4) {
+            int bn = (b0 + 4 <= B) ? 4 : (B - b0);
+            if (bn == 4) {
+                const int8_t *x0 = qx + (size_t)(b0 + 0) * C;
+                const int8_t *x1 = qx + (size_t)(b0 + 1) * C;
+                const int8_t *x2 = qx + (size_t)(b0 + 2) * C;
+                const int8_t *x3 = qx + (size_t)(b0 + 3) * C;
+                const float  *s0 = qsc + (size_t)(b0 + 0) * nb;
+                const float  *s1 = qsc + (size_t)(b0 + 1) * nb;
+                const float  *s2 = qsc + (size_t)(b0 + 2) * nb;
+                const float  *s3 = qsc + (size_t)(b0 + 3) * nb;
+                for (int r = rt; r < rt_end; r++) {
+                    const uint8_t *wr  = W + (size_t)r * row_bytes;
+                    const float   *wsr = m->sc + (size_t)r * nb;
+                    __m256 a0 = _mm256_setzero_ps(), a1 = _mm256_setzero_ps();
+                    __m256 a2 = _mm256_setzero_ps(), a3 = _mm256_setzero_ps();
+                    for (int blk = 0; blk < nb; blk++) {
+                        int off = blk << 5;
+                        __m128i p = _mm_loadu_si128((const __m128i *)(wr + (blk << 4)));
+                        __m256i vw = _mm256_sub_epi8(_mm256_and_si256(_mm256_inserti128_si256(_mm256_castsi128_si256(p), _mm_srli_epi16(p, 4), 1), mask0f), offset8);
+                        __m256i aw = _mm256_sign_epi8(vw, vw);
+                        float ws = wsr[blk];
+                        a0 = _mm256_fmadd_ps(_mm256_cvtepi32_ps(dot32_i8_i8(aw, vw, _mm256_loadu_si256((const __m256i *)(x0 + off)), ones16)), _mm256_set1_ps(ws * s0[blk]), a0);
+                        a1 = _mm256_fmadd_ps(_mm256_cvtepi32_ps(dot32_i8_i8(aw, vw, _mm256_loadu_si256((const __m256i *)(x1 + off)), ones16)), _mm256_set1_ps(ws * s1[blk]), a1);
+                        a2 = _mm256_fmadd_ps(_mm256_cvtepi32_ps(dot32_i8_i8(aw, vw, _mm256_loadu_si256((const __m256i *)(x2 + off)), ones16)), _mm256_set1_ps(ws * s2[blk]), a2);
+                        a3 = _mm256_fmadd_ps(_mm256_cvtepi32_ps(dot32_i8_i8(aw, vw, _mm256_loadu_si256((const __m256i *)(x3 + off)), ones16)), _mm256_set1_ps(ws * s3[blk]), a3);
+                    }
+                    Y[(size_t)(b0 + 0) * R + r] = hsum256_ps(a0);
+                    Y[(size_t)(b0 + 1) * R + r] = hsum256_ps(a1);
+                    Y[(size_t)(b0 + 2) * R + r] = hsum256_ps(a2);
+                    Y[(size_t)(b0 + 3) * R + r] = hsum256_ps(a3);
+                }
+            } else {
+                for (int r = rt; r < rt_end; r++) {
+                    const uint8_t *wr  = W + (size_t)r * row_bytes;
+                    const float   *wsr = m->sc + (size_t)r * nb;
+                    for (int b = b0; b < B; b++) {
+                        const int8_t *xb = qx + (size_t)b * C;
+                        const float  *sb = qsc + (size_t)b * nb;
+                        __m256 acc = _mm256_setzero_ps();
+                        for (int blk = 0; blk < nb; blk++) {
+                            int off = blk << 5;
+                            __m128i p = _mm_loadu_si128((const __m128i *)(wr + (blk << 4)));
+                            __m256i vw = _mm256_sub_epi8(_mm256_and_si256(_mm256_inserti128_si256(_mm256_castsi128_si256(p), _mm_srli_epi16(p, 4), 1), mask0f), offset8);
+                            __m256i aw = _mm256_sign_epi8(vw, vw);
+                            acc = _mm256_fmadd_ps(_mm256_cvtepi32_ps(dot32_i8_i8(aw, vw, _mm256_loadu_si256((const __m256i *)(xb + off)), ones16)), _mm256_set1_ps(wsr[blk] * sb[blk]), acc);
+                        }
+                        Y[(size_t)b * R + r] = hsum256_ps(acc);
+                    }
+                }
+            }
+        }
+    }
+}
+
+static void matvec_f32_range(const float *W, const float *bias, const float *x, float *y, int C, int r0, int r1) {
     for (int r = r0; r < r1; r++) {
-        y[r] = dot_q8_f32_avx2(m->q8 + (size_t)r * C, x, C) * m->sc[r];
+        float v = dot_f32_avx2(W + (size_t)r * C, x, C);
+        if (bias) v += bias[r];
+        y[r] = v;
+    }
+}
+
+/* ---------------- Pool de threads avec Spin-Barrier ultra-rapide ---------------- */
+
+static inline float sigmoidf_safe(float x);
+static void layer_norm(float *out, const float *x, const float *w, const float *b, int n, float eps);
+static void rwkv7_head_step_64(float *S, const float *r, const float *w, const float *k, const float *v, const float *kk, const float *a, float *o);
+
+static void run_lora_single(const F32LoRA *lr, const float *x, float *mid, float *out, int act_kind) {
+    const int R = lr->rank;
+    const int D = lr->D;
+    for (int r = 0; r < R; r++) {
+        float v = dot_f32_avx2(lr->w0 + (size_t)r * D, x, D);
+        if (act_kind == 1) v = tanhf(v);
+        else if (act_kind == 2) v = sigmoidf_safe(v);
+        mid[r] = v;
+    }
+    for (int d = 0; d < D; d++) {
+        float v = dot_f32_avx2(lr->w2 + (size_t)d * R, mid, R);
+        if (lr->b2) v += lr->b2[d];
+        out[d] = v;
+    }
+}
+
+static void run_job_slice(LaserRwkv7Ctx *c, int tid) {
+    const int nt = c->n_threads;
+    if (c->job_type == 0) {
+        int R = c->job_mat->R;
+        int chunk = (R + nt - 1) / nt;
+        int r0 = tid * chunk, r1 = r0 + chunk;
+        if (r1 > R) r1 = R;
+        if (r0 < r1) {
+            if (c->job_mat->kind == 1) matmat_q8_range(c->job_mat, c->job_qx, c->job_qsc, c->job_y, c->job_B, r0, r1);
+            else                       matmat_q4_range(c->job_mat, c->job_qx, c->job_qsc, c->job_y, c->job_B, r0, r1);
+        }
+        return;
+    }
+    const int l = c->job_layer;
+    const LayerW *lw = &c->layers[l];
+    const int D = c->D;
+    const int B = c->job_B;
+
+    if (c->job_type == 1) {
+        /* Prefill B > 1 : chaque thread traite ses tokens b -> 4 LoRAs en parallèle ! */
+        float *mid = c->blora + (size_t)tid * c->max_r;
+        for (int b = tid; b < B; b += nt) {
+            float *w = c->bw + (size_t)b * D, *v = c->bv + (size_t)b * D;
+            float *a = c->ba + (size_t)b * D, *g = c->bg + (size_t)b * D;
+            float *tmp = c->btmp + (size_t)b * D;
+            run_lora_single(&lw->w_lora, c->bxw + (size_t)b * D, mid, w, 1);
+            for (int d = 0; d < D; d++) w[d] = RWKV7_DECAY_SCALE * sigmoidf_safe(w[d]);
+            if (l > 0) {
+                const float *vf = c->bv_first + (size_t)b * D;
+                run_lora_single(&lw->v_lora, c->bxv + (size_t)b * D, mid, tmp, 0);
+                for (int d = 0; d < D; d++) v[d] = v[d] + (vf[d] - v[d]) * sigmoidf_safe(tmp[d]);
+            }
+            run_lora_single(&lw->a_lora, c->bxa + (size_t)b * D, mid, a, 0);
+            for (int d = 0; d < D; d++) a[d] = sigmoidf_safe(a[d]);
+            run_lora_single(&lw->g_lora, c->bxg + (size_t)b * D, mid, g, 2);
+        }
+        return;
+    }
+
+    if (c->job_type == 2) {
+        /* Decode B == 1 étape 1 : toutes les projections w0 (r_w + r_a + r_g + r_v) en parallèle ! */
+        int rw = lw->w_lora.rank, ra = lw->a_lora.rank, rg = lw->g_lora.rank, rv = (l > 0) ? lw->v_lora.rank : 0;
+        int tot = rw + ra + rg + rv;
+        int chunk = (tot + nt - 1) / nt;
+        int i0 = tid * chunk, i1 = i0 + chunk;
+        if (i1 > tot) i1 = tot;
+        float *mw = c->blora_mid;
+        float *ma = c->blora_mid + c->max_r;
+        float *mg = c->blora_mid + 2 * c->max_r;
+        float *mv = c->blora_mid + 3 * c->max_r;
+        for (int idx = i0; idx < i1; idx++) {
+            if (idx < rw) {
+                mw[idx] = tanhf(dot_f32_avx2(lw->w_lora.w0 + (size_t)idx * D, c->bxw, D));
+            } else if (idx < rw + ra) {
+                int j = idx - rw;
+                ma[j] = dot_f32_avx2(lw->a_lora.w0 + (size_t)j * D, c->bxa, D);
+            } else if (idx < rw + ra + rg) {
+                int j = idx - rw - ra;
+                mg[j] = sigmoidf_safe(dot_f32_avx2(lw->g_lora.w0 + (size_t)j * D, c->bxg, D));
+            } else {
+                int j = idx - rw - ra - rg;
+                mv[j] = dot_f32_avx2(lw->v_lora.w0 + (size_t)j * D, c->bxv, D);
+            }
+        }
+        return;
+    }
+
+    if (c->job_type == 3) {
+        /* Decode B == 1 étape 2 : toutes les projections w2 (D=2560 canaux) réparties sur 8 cœurs ! */
+        int chunk = (D + nt - 1) / nt;
+        int d0 = tid * chunk, d1 = d0 + chunk;
+        if (d1 > D) d1 = D;
+        const float *mw = c->blora_mid;
+        const float *ma = c->blora_mid + c->max_r;
+        const float *mg = c->blora_mid + 2 * c->max_r;
+        const float *mv = c->blora_mid + 3 * c->max_r;
+        int rw = lw->w_lora.rank, ra = lw->a_lora.rank, rg = lw->g_lora.rank, rv = (l > 0) ? lw->v_lora.rank : 0;
+        for (int d = d0; d < d1; d++) {
+            float vw = dot_f32_avx2(lw->w_lora.w2 + (size_t)d * rw, mw, rw) + lw->w_lora.b2[d];
+            c->bw[d] = RWKV7_DECAY_SCALE * sigmoidf_safe(vw);
+            float va = dot_f32_avx2(lw->a_lora.w2 + (size_t)d * ra, ma, ra) + lw->a_lora.b2[d];
+            c->ba[d] = sigmoidf_safe(va);
+            c->bg[d] = dot_f32_avx2(lw->g_lora.w2 + (size_t)d * rg, mg, rg);
+            if (l > 0) {
+                float vv = dot_f32_avx2(lw->v_lora.w2 + (size_t)d * rv, mv, rv) + lw->v_lora.b2[d];
+                c->bv[d] = c->bv[d] + (c->bv_first[d] - c->bv[d]) * sigmoidf_safe(vv);
+            }
+        }
+        return;
+    }
+
+    if (c->job_type == 4) {
+        /* 40 têtes RWKV-7 (kk + k_update + state_64x64 + GroupNorm + gate_corr) : 5 têtes / cœur ! */
+        const int H = c->H, K = c->K;
+        int chunk = (H + nt - 1) / nt;
+        int h0 = tid * chunk, h1 = h0 + chunk;
+        if (h1 > H) h1 = H;
+        float *Sl = c->rec_state + (size_t)l * H * K * K;
+        for (int h = h0; h < h1; h++) {
+            int bh = h * K;
+            float *Sh = Sl + (size_t)h * K * K;
+            for (int b = 0; b < B; b++) {
+                float *r  = c->br  + (size_t)b * D + bh;
+                float *w  = c->bw  + (size_t)b * D + bh;
+                float *k  = c->bk  + (size_t)b * D + bh;
+                float *v  = c->bv  + (size_t)b * D + bh;
+                float *a  = c->ba  + (size_t)b * D + bh;
+                float *g  = c->bg  + (size_t)b * D + bh;
+                float *kk = c->bkk + (size_t)b * D + bh;
+                float *o  = c->bo  + (size_t)b * D + bh;
+
+                float ss = 0.0f;
+                for (int j = 0; j < K; j++) {
+                    float vkk = k[j] * lw->k_k[bh + j];
+                    kk[j] = vkk;
+                    ss += vkk * vkk;
+                }
+                float inv = 1.0f / fmaxf(sqrtf(ss), 1e-12f);
+                for (int j = 0; j < K; j++) {
+                    kk[j] *= inv;
+                    k[j] = k[j] * (1.0f + (a[j] - 1.0f) * lw->k_a[bh + j]);
+                }
+                rwkv7_head_step_64(Sh, r, w, k, v, kk, a, o);
+                layer_norm(o, o, lw->g_norm_w + bh, lw->g_norm_b + bh, K, c->g_norm_eps);
+                float corr = 0.0f;
+                for (int j = 0; j < K; j++) corr += r[j] * k[j] * lw->r_k[bh + j];
+                for (int j = 0; j < K; j++) o[j] = (o[j] + corr * v[j]) * g[j];
+            }
+        }
     }
 }
 
@@ -261,38 +661,46 @@ static DWORD WINAPI worker_loop(LPVOID arg) {
     LaserRwkv7Ctx *c = w->ctx;
     for (;;) {
         WaitForSingleObject(w->evStart, INFINITE);
-        if (c->stop_flag) break;
-        int R = c->job_mat->R;
-        int chunk = (R + c->n_threads - 1) / c->n_threads;
-        int r0 = w->tid * chunk;
-        int r1 = r0 + chunk;
-        if (r1 > R) r1 = R;
-        if (r0 < r1) {
-            matvec_q8_range(c->job_mat, c->job_x, c->job_y, r0, r1);
-        }
+        if (c->stop_flag) return 0;
+        run_job_slice(c, w->tid);
         SetEvent(w->evDone);
     }
     return 0;
 }
 
-static void matvec_q8(LaserRwkv7Ctx *c, const Q8Mat *m, const float *x, float *y) {
-    if (c->n_threads <= 1 || m->R < 256) {
-        matvec_q8_range(m, x, y, 0, m->R);
+static void dispatch_parallel(LaserRwkv7Ctx *c, int job_type) {
+    c->job_type = job_type;
+    if (c->n_threads <= 1) {
+        run_job_slice(c, 0);
         return;
     }
-    c->job_mat = m;
-    c->job_x = x;
-    c->job_y = y;
-    for (int t = 1; t < c->n_threads; t++) {
-        SetEvent(c->workers[t].evStart);
-    }
-    int chunk = (m->R + c->n_threads - 1) / c->n_threads;
-    int r1 = chunk < m->R ? chunk : m->R;
-    matvec_q8_range(m, x, y, 0, r1);
-
+    for (int t = 1; t < c->n_threads; t++) SetEvent(c->workers[t].evStart);
+    run_job_slice(c, 0);
     HANDLE dones[MAX_THREADS];
     for (int t = 1; t < c->n_threads; t++) dones[t - 1] = c->workers[t].evDone;
     WaitForMultipleObjects((DWORD)(c->n_threads - 1), dones, TRUE, INFINITE);
+}
+
+static void matmat_dispatch(LaserRwkv7Ctx *c, const QMat *m, const float *X, float *Y, int B) {
+    quantize_activations_b32(X, B, m->C, c->qx_data, c->qx_sc);
+    c->job_mat = m;
+    c->job_qx  = c->qx_data;
+    c->job_qsc = c->qx_sc;
+    c->job_y   = Y;
+    c->job_B   = B;
+    if (c->n_threads <= 1 || m->R < 256) {
+        c->job_type = 0;
+        run_job_slice(c, 0);
+        return;
+    }
+    dispatch_parallel(c, 0);
+}
+
+static inline double now_ms(void) {
+    LARGE_INTEGER f, t;
+    QueryPerformanceFrequency(&f);
+    QueryPerformanceCounter(&t);
+    return (double)t.QuadPart * 1000.0 / (double)f.QuadPart;
 }
 
 static inline float sigmoidf_safe(float x) {
@@ -305,7 +713,6 @@ static inline float sigmoidf_safe(float x) {
     }
 }
 
-/* LayerNorm exact (mean + variance + affine) */
 static void layer_norm(float *out, const float *x, const float *w, const float *b, int n, float eps) {
     __m256 vsum = _mm256_setzero_ps();
     int i = 0;
@@ -333,27 +740,19 @@ static void layer_norm(float *out, const float *x, const float *w, const float *
     i = 0;
     for (; i + 8 <= n; i += 8) {
         __m256 d = _mm256_sub_ps(_mm256_loadu_ps(x + i), vmean);
-        __m256 vw = _mm256_loadu_ps(w + i);
-        __m256 vb = _mm256_loadu_ps(b + i);
-        _mm256_storeu_ps(out + i, _mm256_fmadd_ps(_mm256_mul_ps(d, vinv), vw, vb));
+        _mm256_storeu_ps(out + i, _mm256_fmadd_ps(_mm256_mul_ps(d, vinv), _mm256_loadu_ps(w + i), _mm256_loadu_ps(b + i)));
     }
-    for (; i < n; i++) {
-        out[i] = (x[i] - mean) * inv * w[i] + b[i];
-    }
+    for (; i < n; i++) out[i] = (x[i] - mean) * inv * w[i] + b[i];
 }
 
-/* GroupNorm exact par tête (H=40 groupes de taille K=64, eps=6.4e-4) */
 static void group_norm_heads(float *o, const float *w, const float *b, int H, int K, float eps) {
     for (int h = 0; h < H; h++) {
-        float *oh = o + h * K;
-        const float *wh = w + h * K;
-        const float *bh = b + h * K;
-        layer_norm(oh, oh, wh, bh, K, eps);
+        layer_norm(o + h * K, o + h * K, w + h * K, b + h * K, K, eps);
     }
 }
 
-/* F32 LoRA : act_kind = 0 (Identity), 1 (tanh), 2 (sigmoid) */
-static void run_lora(const F32LoRA *lr, const float *x, float *mid, float *out, int act_kind) {
+static void run_lora(LaserRwkv7Ctx *c, const F32LoRA *lr, const float *x, float *mid, float *out, int act_kind) {
+    (void)c;
     const int R = lr->rank;
     const int D = lr->D;
     for (int r = 0; r < R; r++) {
@@ -369,31 +768,38 @@ static void run_lora(const F32LoRA *lr, const float *x, float *mid, float *out, 
     }
 }
 
-static void embed_row_q8(const Q8Mat *m, int row, float *out) {
+static void embed_row(const QMat *m, int row, float *out) {
     const int C = m->C;
-    const int8_t *q = m->q8 + (size_t)row * C;
-    const float sc = m->sc[row];
-    __m256 vsc = _mm256_set1_ps(sc);
-    int i = 0;
-    for (; i + 8 <= C; i += 8) {
-        __m256 qf = _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(_mm_loadl_epi64((const __m128i *)(q + i))));
-        _mm256_storeu_ps(out + i, _mm256_mul_ps(qf, vsc));
+    if (m->kind == 1) {
+        const int8_t *q = (const int8_t *)m->data + (size_t)row * C;
+        const float sc = m->sc[row];
+        __m256 vsc = _mm256_set1_ps(sc);
+        int i = 0;
+        for (; i + 8 <= C; i += 8) {
+            __m256 qf = _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(_mm_loadl_epi64((const __m128i *)(q + i))));
+            _mm256_storeu_ps(out + i, _mm256_mul_ps(qf, vsc));
+        }
+        for (; i < C; i++) out[i] = (float)q[i] * sc;
+    } else {
+        const int nb = C >> 5;
+        const uint8_t *w = m->data + (size_t)row * (C >> 1);
+        const float *ws = m->sc + (size_t)row * nb;
+        for (int blk = 0; blk < nb; blk++) {
+            const uint8_t *p = w + (blk << 4);
+            float s = ws[blk];
+            float *dst = out + (blk << 5);
+            for (int k = 0; k < 16; k++) {
+                dst[k]      = (float)((int)(p[k] & 0x0F) - 8) * s;
+                dst[k + 16] = (float)((int)(p[k] >> 4)   - 8) * s;
+            }
+        }
     }
-    for (; i < C; i++) out[i] = (float)q[i] * sc;
 }
 
-/* ---------------- Cycle RWKV-7 sur 1 tête (K=64, V=64) en AVX2 pur ---------------- */
 static void rwkv7_head_step_64(
-    float *S,           /* [64 * 64] row-major S[i*64 + j] */
-    const float *r,     /* [64] */
-    const float *w,     /* [64] log-decay */
-    const float *k,     /* [64] */
-    const float *v,     /* [64] */
-    const float *kk,    /* [64] L2-normalized k*k_k */
-    const float *a,     /* [64] */
-    float *o            /* [64] output */
+    float *S, const float *r, const float *w, const float *k,
+    const float *v, const float *kk, const float *a, float *o
 ) {
-    /* 1) sa[j] = sum_i (-kk[i]) * S[i, j] (64 floats = 8 registres AVX2!) */
     __m256 sa0 = _mm256_setzero_ps(), sa1 = _mm256_setzero_ps();
     __m256 sa2 = _mm256_setzero_ps(), sa3 = _mm256_setzero_ps();
     __m256 sa4 = _mm256_setzero_ps(), sa5 = _mm256_setzero_ps();
@@ -412,7 +818,6 @@ static void rwkv7_head_step_64(
         sa7 = _mm256_fmadd_ps(ma, _mm256_loadu_ps(Si + 56), sa7);
     }
 
-    /* 2) Charger v[0..63] et accumuler o[0..63] en registres AVX2 */
     __m256 v0 = _mm256_loadu_ps(v +  0), v1 = _mm256_loadu_ps(v +  8);
     __m256 v2 = _mm256_loadu_ps(v + 16), v3 = _mm256_loadu_ps(v + 24);
     __m256 v4 = _mm256_loadu_ps(v + 32), v5 = _mm256_loadu_ps(v + 40);
@@ -456,6 +861,128 @@ static void rwkv7_head_step_64(
     _mm256_storeu_ps(o + 48, o6); _mm256_storeu_ps(o + 56, o7);
 }
 
+/* ---------------- Forward unifié pour B tokens (1 <= B <= BATCH_MAX) ---------------- */
+static const float *forward_chunk(LaserRwkv7Ctx *c, const int *tokens, int B, int compute_last_logits) {
+    const int D = c->D;
+    const int I = c->I;
+    const int H = c->H;
+    const int K = c->K;
+    double tp0 = now_ms();
+    double t_rkv = 0.0, t_lora_rec = 0.0, t_o = 0.0, t_ffn = 0.0, t_lm = 0.0;
+
+    for (int b = 0; b < B; b++) {
+        embed_row(&c->embeddings, tokens[b], c->bx + (size_t)b * D);
+    }
+
+    for (int l = 0; l < c->L; l++) {
+        const LayerW *lw = &c->layers[l];
+        if (l == 0) {
+            for (int b = 0; b < B; b++) {
+                float *xb = c->bx + (size_t)b * D;
+                layer_norm(xb, xb, lw->pre_norm_w, lw->pre_norm_b, D, c->norm_eps);
+            }
+        }
+
+        /* ---- 1) Time-Mix (RWKV-7 O(1)) ---- */
+        float *cs = c->conv_state + (size_t)l * D;
+        for (int b = 0; b < B; b++) {
+            float *xb  = c->bx  + (size_t)b * D;
+            float *xnb = c->bxn + (size_t)b * D;
+            layer_norm(xnb, xb, lw->attn_norm_w, lw->attn_norm_b, D, c->norm_eps);
+            const float *prev = (b == 0) ? cs : (c->bxn + (size_t)(b - 1) * D);
+            float *xr = c->bxr + (size_t)b * D, *xw = c->bxw + (size_t)b * D;
+            float *xk = c->bxk + (size_t)b * D, *xv = c->bxv + (size_t)b * D;
+            float *xa = c->bxa + (size_t)b * D, *xg = c->bxg + (size_t)b * D;
+            for (int d = 0; d < D; d++) {
+                float cur = xnb[d];
+                float dl  = prev[d] - cur;
+                xr[d] = cur + dl * lw->x_r[d];
+                xw[d] = cur + dl * lw->x_w[d];
+                xk[d] = cur + dl * lw->x_k[d];
+                xv[d] = cur + dl * lw->x_v[d];
+                xa[d] = cur + dl * lw->x_a[d];
+                xg[d] = cur + dl * lw->x_g[d];
+            }
+        }
+        memcpy(cs, c->bxn + (size_t)(B - 1) * D, (size_t)D * sizeof(float));
+
+        /* Projections batchées : lit chaque matrice W UNE SEULE FOIS pour les B tokens ! */
+        double ta = now_ms();
+        matmat_dispatch(c, &lw->r_proj, c->bxr, c->br, B);
+        matmat_dispatch(c, &lw->k_proj, c->bxk, c->bk, B);
+        matmat_dispatch(c, &lw->v_proj, c->bxv, c->bv, B);
+        double tb = now_ms();
+        t_rkv += (tb - ta);
+
+        if (l == 0) {
+            memcpy(c->bv_first, c->bv, (size_t)B * D * sizeof(float));
+        }
+
+        /* 4 LoRAs + 40 têtes RWKV-7 100 % PARALLÈLES sur tous les cœurs CPU ! */
+        c->job_layer = l;
+        c->job_B = B;
+        if (B > 1) {
+            dispatch_parallel(c, 1); /* LoRAs par token b */
+        } else {
+            dispatch_parallel(c, 2); /* LoRA w0 (576 lignes) */
+            dispatch_parallel(c, 3); /* LoRA w2 (2560 canaux) */
+        }
+        dispatch_parallel(c, 4); /* 40 têtes RWKV-7 + GroupNorm + Gate corr (5 têtes / cœur !) */
+
+        double tc = now_ms();
+        t_lora_rec += (tc - tb);
+        matmat_dispatch(c, &lw->o_proj, c->bo, c->btmp, B);
+        for (size_t n = 0; n < (size_t)B * D; n++) c->bx[n] += c->btmp[n];
+        double td = now_ms();
+        t_o += (td - tc);
+
+        /* ---- 2) Channel-Mix (FFN sqReLU batché) ---- */
+        float *fs = c->ffn_state + (size_t)l * D;
+        for (int b = 0; b < B; b++) {
+            float *xb  = c->bx  + (size_t)b * D;
+            float *xnb = c->bxn + (size_t)b * D;
+            layer_norm(xnb, xb, lw->ffn_norm_w, lw->ffn_norm_b, D, c->norm_eps);
+            const float *prev = (b == 0) ? fs : (c->bxn + (size_t)(b - 1) * D);
+            float *xk = c->bxk + (size_t)b * D;
+            for (int d = 0; d < D; d++) {
+                float cur = xnb[d];
+                xk[d] = cur + (prev[d] - cur) * lw->ffn_x_k[d];
+            }
+        }
+        memcpy(fs, c->bxn + (size_t)(B - 1) * D, (size_t)D * sizeof(float));
+
+        matmat_dispatch(c, &lw->ffn_key, c->bxk, c->bff, B);
+        size_t total_ff = (size_t)B * I;
+        for (size_t i = 0; i < total_ff; i++) {
+            float v_i = c->bff[i];
+            c->bff[i] = (v_i > 0.0f) ? (v_i * v_i) : 0.0f;
+        }
+        matmat_dispatch(c, &lw->ffn_value, c->bff, c->btmp, B);
+        for (size_t n = 0; n < (size_t)B * D; n++) c->bx[n] += c->btmp[n];
+        t_ffn += (now_ms() - td);
+    }
+
+    if (compute_last_logits) {
+        double tlm0 = now_ms();
+        float *xlast = c->bx + (size_t)(B - 1) * D;
+        layer_norm(c->bxn, xlast, c->final_norm_w, c->final_norm_b, D, c->norm_eps);
+        matmat_dispatch(c, &c->lm_head, c->bxn, c->logits, 1);
+        t_lm = now_ms() - tlm0;
+    }
+
+    c->prof_ms[0] = t_rkv;
+    c->prof_ms[1] = t_lora_rec;
+    c->prof_ms[2] = t_o;
+    c->prof_ms[3] = t_ffn;
+    c->prof_ms[4] = t_lm;
+    c->prof_ms[5] = now_ms() - tp0;
+    return compute_last_logits ? c->logits : NULL;
+}
+
+LASER_API const double *rwkv7_laser_profile(LaserRwkv7Ctx *c) {
+    return c ? c->prof_ms : NULL;
+}
+
 /* ---------------- API DLL EXPORTÉE ---------------- */
 
 LASER_API LaserRwkv7Ctx *rwkv7_laser_open(const char *path, int n_threads) {
@@ -463,38 +990,23 @@ LASER_API LaserRwkv7Ctx *rwkv7_laser_open(const char *path, int n_threads) {
     if (hFile == INVALID_HANDLE_VALUE) return NULL;
 
     LARGE_INTEGER fsz;
-    if (!GetFileSizeEx(hFile, &fsz) || fsz.QuadPart < 64) {
-        CloseHandle(hFile);
-        return NULL;
-    }
+    if (!GetFileSizeEx(hFile, &fsz) || fsz.QuadPart < 64) { CloseHandle(hFile); return NULL; }
     HANDLE hMap = CreateFileMappingA(hFile, NULL, PAGE_READONLY, 0, 0, NULL);
-    if (!hMap) {
-        CloseHandle(hFile);
-        return NULL;
-    }
+    if (!hMap) { CloseHandle(hFile); return NULL; }
     const uint8_t *base = (const uint8_t *)MapViewOfFile(hMap, FILE_MAP_READ, 0, 0, 0);
-    if (!base) {
-        CloseHandle(hMap);
-        CloseHandle(hFile);
-        return NULL;
-    }
+    if (!base) { CloseHandle(hMap); CloseHandle(hFile); return NULL; }
 
     if (memcmp(base, "ALIXRW7\x01", 8) != 0) {
-        UnmapViewOfFile(base); CloseHandle(hMap); CloseHandle(hFile);
-        return NULL;
+        UnmapViewOfFile(base); CloseHandle(hMap); CloseHandle(hFile); return NULL;
     }
     uint64_t hlen = 0;
     memcpy(&hlen, base + 8, 8);
     if (16 + hlen >= (uint64_t)fsz.QuadPart) {
-        UnmapViewOfFile(base); CloseHandle(hMap); CloseHandle(hFile);
-        return NULL;
+        UnmapViewOfFile(base); CloseHandle(hMap); CloseHandle(hFile); return NULL;
     }
 
     char *hdr = (char *)malloc((size_t)hlen + 1);
-    if (!hdr) {
-        UnmapViewOfFile(base); CloseHandle(hMap); CloseHandle(hFile);
-        return NULL;
-    }
+    if (!hdr) { UnmapViewOfFile(base); CloseHandle(hMap); CloseHandle(hFile); return NULL; }
     memcpy(hdr, base + 16, (size_t)hlen);
     hdr[hlen] = '\0';
 
@@ -502,12 +1014,8 @@ LASER_API LaserRwkv7Ctx *rwkv7_laser_open(const char *path, int n_threads) {
     const uint8_t *data_base = base + data_off;
 
     LaserRwkv7Ctx *c = (LaserRwkv7Ctx *)calloc(1, sizeof(LaserRwkv7Ctx));
-    c->hFile = hFile;
-    c->hMap = hMap;
-    c->base = base;
-    c->file_size = (size_t)fsz.QuadPart;
+    c->hFile = hFile; c->hMap = hMap; c->base = base; c->file_size = (size_t)fsz.QuadPart;
 
-    /* Hyperparamètres */
     c->vocab_size = 65536; parse_int_after(hdr, "\"vocab_size\":", &c->vocab_size);
     c->D = 2560;           parse_int_after(hdr, "\"hidden_size\":", &c->D);
     c->I = 10240;          parse_int_after(hdr, "\"intermediate_size\":", &c->I);
@@ -522,8 +1030,8 @@ LASER_API LaserRwkv7Ctx *rwkv7_laser_open(const char *path, int n_threads) {
     c->g_norm_eps = (float)c->K * c->norm_eps;
 
     int ok = 1;
-    ok &= load_q8_tensor(hdr, data_base, "model.embeddings.weight", c->vocab_size, c->D, &c->embeddings);
-    ok &= load_q8_tensor(hdr, data_base, "lm_head.weight", c->vocab_size, c->D, &c->lm_head);
+    ok &= load_q_tensor(hdr, data_base, "model.embeddings.weight", c->vocab_size, c->D, &c->embeddings);
+    ok &= load_q_tensor(hdr, data_base, "lm_head.weight", c->vocab_size, c->D, &c->lm_head);
     c->final_norm_w = load_f32_tensor(hdr, data_base, "model.norm.weight");
     c->final_norm_b = load_f32_tensor(hdr, data_base, "model.norm.bias");
     if (!c->final_norm_w || !c->final_norm_b) ok = 0;
@@ -546,10 +1054,10 @@ LASER_API LaserRwkv7Ctx *rwkv7_laser_open(const char *path, int n_threads) {
         snprintf(key, sizeof(key), "model.layers.%d.attn.x_a", l); lw->x_a = load_f32_tensor(hdr, data_base, key);
         snprintf(key, sizeof(key), "model.layers.%d.attn.x_g", l); lw->x_g = load_f32_tensor(hdr, data_base, key);
 
-        snprintf(key, sizeof(key), "model.layers.%d.attn.r_proj.weight", l); ok &= load_q8_tensor(hdr, data_base, key, c->D, c->D, &lw->r_proj);
-        snprintf(key, sizeof(key), "model.layers.%d.attn.k_proj.weight", l); ok &= load_q8_tensor(hdr, data_base, key, c->D, c->D, &lw->k_proj);
-        snprintf(key, sizeof(key), "model.layers.%d.attn.v_proj.weight", l); ok &= load_q8_tensor(hdr, data_base, key, c->D, c->D, &lw->v_proj);
-        snprintf(key, sizeof(key), "model.layers.%d.attn.o_proj.weight", l); ok &= load_q8_tensor(hdr, data_base, key, c->D, c->D, &lw->o_proj);
+        snprintf(key, sizeof(key), "model.layers.%d.attn.r_proj.weight", l); ok &= load_q_tensor(hdr, data_base, key, c->D, c->D, &lw->r_proj);
+        snprintf(key, sizeof(key), "model.layers.%d.attn.k_proj.weight", l); ok &= load_q_tensor(hdr, data_base, key, c->D, c->D, &lw->k_proj);
+        snprintf(key, sizeof(key), "model.layers.%d.attn.v_proj.weight", l); ok &= load_q_tensor(hdr, data_base, key, c->D, c->D, &lw->v_proj);
+        snprintf(key, sizeof(key), "model.layers.%d.attn.o_proj.weight", l); ok &= load_q_tensor(hdr, data_base, key, c->D, c->D, &lw->o_proj);
 
         lw->w_lora.rank = c->r_w; lw->w_lora.D = c->D;
         snprintf(key, sizeof(key), "model.layers.%d.attn.w_lora.lora.0.weight", l); lw->w_lora.w0 = load_f32_tensor(hdr, data_base, key);
@@ -584,8 +1092,8 @@ LASER_API LaserRwkv7Ctx *rwkv7_laser_open(const char *path, int n_threads) {
         snprintf(key, sizeof(key), "model.layers.%d.ffn_norm.weight", l); lw->ffn_norm_w = load_f32_tensor(hdr, data_base, key);
         snprintf(key, sizeof(key), "model.layers.%d.ffn_norm.bias",   l); lw->ffn_norm_b = load_f32_tensor(hdr, data_base, key);
         snprintf(key, sizeof(key), "model.layers.%d.ffn.x_k",         l); lw->ffn_x_k    = load_f32_tensor(hdr, data_base, key);
-        snprintf(key, sizeof(key), "model.layers.%d.ffn.key.weight",   l); ok &= load_q8_tensor(hdr, data_base, key, c->I, c->D, &lw->ffn_key);
-        snprintf(key, sizeof(key), "model.layers.%d.ffn.value.weight", l); ok &= load_q8_tensor(hdr, data_base, key, c->D, c->I, &lw->ffn_value);
+        snprintf(key, sizeof(key), "model.layers.%d.ffn.key.weight",   l); ok &= load_q_tensor(hdr, data_base, key, c->I, c->D, &lw->ffn_key);
+        snprintf(key, sizeof(key), "model.layers.%d.ffn.value.weight", l); ok &= load_q_tensor(hdr, data_base, key, c->D, c->I, &lw->ffn_value);
 
         if (!lw->attn_norm_w || !lw->attn_norm_b || !lw->x_r || !lw->x_w || !lw->x_k || !lw->x_v || !lw->x_a || !lw->x_g ||
             !lw->w_lora.w0 || !lw->w_lora.w2 || !lw->w_lora.b2 ||
@@ -598,47 +1106,50 @@ LASER_API LaserRwkv7Ctx *rwkv7_laser_open(const char *path, int n_threads) {
     }
     free(hdr);
 
-    if (!ok || c->K != 64) {
+    if (!ok || c->K != 64 || (c->D % 32) != 0 || (c->I % 32) != 0) {
         free(c->layers);
         UnmapViewOfFile(base); CloseHandle(hMap); CloseHandle(hFile);
         free(c);
         return NULL;
     }
 
-    /* États O(1) */
     c->conv_state = (float *)calloc((size_t)c->L * c->D, sizeof(float));
     c->ffn_state  = (float *)calloc((size_t)c->L * c->D, sizeof(float));
     c->rec_state  = (float *)calloc((size_t)c->L * c->H * c->K * c->K, sizeof(float));
 
-    /* Scratch */
     int max_r = c->r_g;
     if (c->r_w > max_r) max_r = c->r_w;
     if (c->r_a > max_r) max_r = c->r_a;
     if (c->r_v > max_r) max_r = c->r_v;
-    c->x        = (float *)calloc((size_t)c->D, sizeof(float));
-    c->xn       = (float *)calloc((size_t)c->D, sizeof(float));
-    c->delta    = (float *)calloc((size_t)c->D, sizeof(float));
-    c->v_first  = (float *)calloc((size_t)c->D, sizeof(float));
-    c->xr       = (float *)calloc((size_t)c->D, sizeof(float));
-    c->xw       = (float *)calloc((size_t)c->D, sizeof(float));
-    c->xk       = (float *)calloc((size_t)c->D, sizeof(float));
-    c->xv       = (float *)calloc((size_t)c->D, sizeof(float));
-    c->xa       = (float *)calloc((size_t)c->D, sizeof(float));
-    c->xg       = (float *)calloc((size_t)c->D, sizeof(float));
-    c->r        = (float *)calloc((size_t)c->D, sizeof(float));
-    c->w        = (float *)calloc((size_t)c->D, sizeof(float));
-    c->k        = (float *)calloc((size_t)c->D, sizeof(float));
-    c->v        = (float *)calloc((size_t)c->D, sizeof(float));
-    c->a        = (float *)calloc((size_t)c->D, sizeof(float));
-    c->g        = (float *)calloc((size_t)c->D, sizeof(float));
-    c->kk       = (float *)calloc((size_t)c->D, sizeof(float));
-    c->o        = (float *)calloc((size_t)c->D, sizeof(float));
-    c->tmp_d    = (float *)calloc((size_t)c->D, sizeof(float));
-    c->lora_buf = (float *)calloc((size_t)max_r, sizeof(float));
-    c->ff_buf   = (float *)calloc((size_t)c->I, sizeof(float));
-    c->logits   = (float *)calloc((size_t)c->vocab_size, sizeof(float));
 
-    /* Thread pool */
+    size_t bd = (size_t)BATCH_MAX * c->D;
+    size_t bi = (size_t)BATCH_MAX * c->I;
+    c->bx       = (float *)calloc(bd, sizeof(float));
+    c->bxn      = (float *)calloc(bd, sizeof(float));
+    c->bv_first = (float *)calloc(bd, sizeof(float));
+    c->bxr      = (float *)calloc(bd, sizeof(float));
+    c->bxw      = (float *)calloc(bd, sizeof(float));
+    c->bxk      = (float *)calloc(bd, sizeof(float));
+    c->bxv      = (float *)calloc(bd, sizeof(float));
+    c->bxa      = (float *)calloc(bd, sizeof(float));
+    c->bxg      = (float *)calloc(bd, sizeof(float));
+    c->br       = (float *)calloc(bd, sizeof(float));
+    c->bw       = (float *)calloc(bd, sizeof(float));
+    c->bk       = (float *)calloc(bd, sizeof(float));
+    c->bv       = (float *)calloc(bd, sizeof(float));
+    c->ba       = (float *)calloc(bd, sizeof(float));
+    c->bg       = (float *)calloc(bd, sizeof(float));
+    c->bkk      = (float *)calloc(bd, sizeof(float));
+    c->bo       = (float *)calloc(bd, sizeof(float));
+    c->btmp     = (float *)calloc(bd, sizeof(float));
+    c->max_r    = max_r;
+    c->blora    = (float *)calloc((size_t)MAX_THREADS * max_r, sizeof(float));
+    c->blora_mid= (float *)calloc((size_t)4 * max_r, sizeof(float));
+    c->bff      = (float *)calloc(bi, sizeof(float));
+    c->logits   = (float *)calloc((size_t)c->vocab_size, sizeof(float));
+    c->qx_data  = (int8_t *)calloc(bi, sizeof(int8_t));
+    c->qx_sc    = (float *)calloc(bi >> 5, sizeof(float));
+
     if (n_threads <= 0) {
         SYSTEM_INFO si;
         GetSystemInfo(&si);
@@ -697,139 +1208,27 @@ LASER_API int rwkv7_laser_load_state(LaserRwkv7Ctx *c, const uint8_t *src) {
 
 LASER_API const float *rwkv7_laser_forward(LaserRwkv7Ctx *c, int token_id, int compute_logits) {
     if (!c || token_id < 0 || token_id >= c->vocab_size) return NULL;
-    const int D = c->D;
-    const int I = c->I;
-    const int H = c->H;
-    const int K = c->K;
+    return forward_chunk(c, &token_id, 1, compute_logits);
+}
 
-    embed_row_q8(&c->embeddings, token_id, c->x);
-
-    for (int l = 0; l < c->L; l++) {
-        const LayerW *lw = &c->layers[l];
-        if (l == 0) {
-            layer_norm(c->x, c->x, lw->pre_norm_w, lw->pre_norm_b, D, c->norm_eps);
-        }
-
-        /* ---- 1) Time-Mix (RWKV-7 Attention sans QKV) ---- */
-        layer_norm(c->xn, c->x, lw->attn_norm_w, lw->attn_norm_b, D, c->norm_eps);
-
-        float *cs = c->conv_state + (size_t)l * D;
-        for (int d = 0; d < D; d++) {
-            float xn_d = c->xn[d];
-            float dl = cs[d] - xn_d;
-            cs[d] = xn_d;
-            c->xr[d] = xn_d + dl * lw->x_r[d];
-            c->xw[d] = xn_d + dl * lw->x_w[d];
-            c->xk[d] = xn_d + dl * lw->x_k[d];
-            c->xv[d] = xn_d + dl * lw->x_v[d];
-            c->xa[d] = xn_d + dl * lw->x_a[d];
-            c->xg[d] = xn_d + dl * lw->x_g[d];
-        }
-
-        matvec_q8(c, &lw->r_proj, c->xr, c->r);
-        matvec_q8(c, &lw->k_proj, c->xk, c->k);
-        matvec_q8(c, &lw->v_proj, c->xv, c->v);
-
-        /* w = -exp(-0.5) * sigmoid(w_lora(xw)) */
-        run_lora(&lw->w_lora, c->xw, c->lora_buf, c->w, 1 /* tanh */);
-        for (int d = 0; d < D; d++) {
-            c->w[d] = RWKV7_DECAY_SCALE * sigmoidf_safe(c->w[d]);
-        }
-
-        /* v_first & v_lora */
-        if (l == 0) {
-            memcpy(c->v_first, c->v, (size_t)D * sizeof(float));
-        } else {
-            run_lora(&lw->v_lora, c->xv, c->lora_buf, c->tmp_d, 0 /* identity */);
-            for (int d = 0; d < D; d++) {
-                float vg = sigmoidf_safe(c->tmp_d[d]);
-                c->v[d] = c->v[d] + (c->v_first[d] - c->v[d]) * vg;
-            }
-        }
-
-        /* a = sigmoid(a_lora(xa)) */
-        run_lora(&lw->a_lora, c->xa, c->lora_buf, c->a, 0 /* identity */);
-        for (int d = 0; d < D; d++) c->a[d] = sigmoidf_safe(c->a[d]);
-
-        /* g = g_lora(xg) */
-        run_lora(&lw->g_lora, c->xg, c->lora_buf, c->g, 2 /* sigmoid */);
-
-        /* kk = L2_norm_per_head(k * k_k) et k = k * (1 + (a - 1) * k_a) */
-        for (int h = 0; h < H; h++) {
-            float ss = 0.0f;
-            int base_h = h * K;
-            for (int j = 0; j < K; j++) {
-                float vkk = c->k[base_h + j] * lw->k_k[base_h + j];
-                c->kk[base_h + j] = vkk;
-                ss += vkk * vkk;
-            }
-            float inv = 1.0f / fmaxf(sqrtf(ss), 1e-12f);
-            for (int j = 0; j < K; j++) {
-                c->kk[base_h + j] *= inv;
-                int idx = base_h + j;
-                c->k[idx] = c->k[idx] * (1.0f + (c->a[idx] - 1.0f) * lw->k_a[idx]);
-            }
-        }
-
-        /* Récurrence d'état 2D O(1) par tête (H=40, K=64) */
-        float *Sl = c->rec_state + (size_t)l * H * K * K;
-        for (int h = 0; h < H; h++) {
-            int bh = h * K;
-            rwkv7_head_step_64(
-                Sl + (size_t)h * K * K,
-                c->r + bh, c->w + bh, c->k + bh, c->v + bh, c->kk + bh, c->a + bh,
-                c->o + bh
-            );
-        }
-
-        /* GroupNorm(H=40, eps=64*1e-5) */
-        group_norm_heads(c->o, lw->g_norm_w, lw->g_norm_b, H, K, c->g_norm_eps);
-
-        /* Gate output correction: o = (o + sum(r * k * r_k) * v) * g */
-        for (int h = 0; h < H; h++) {
-            int bh = h * K;
-            float corr = 0.0f;
-            for (int j = 0; j < K; j++) {
-                corr += c->r[bh + j] * c->k[bh + j] * lw->r_k[bh + j];
-            }
-            for (int j = 0; j < K; j++) {
-                c->o[bh + j] = (c->o[bh + j] + corr * c->v[bh + j]) * c->g[bh + j];
-            }
-        }
-
-        matvec_q8(c, &lw->o_proj, c->o, c->tmp_d);
-        for (int d = 0; d < D; d++) c->x[d] += c->tmp_d[d];
-
-        /* ---- 2) Channel-Mix (FFN sqReLU) ---- */
-        layer_norm(c->xn, c->x, lw->ffn_norm_w, lw->ffn_norm_b, D, c->norm_eps);
-
-        float *fs = c->ffn_state + (size_t)l * D;
-        for (int d = 0; d < D; d++) {
-            float xn_d = c->xn[d];
-            float dl = fs[d] - xn_d;
-            fs[d] = xn_d;
-            c->xk[d] = xn_d + dl * lw->ffn_x_k[d];
-        }
-
-        matvec_q8(c, &lw->ffn_key, c->xk, c->ff_buf);
-        for (int i = 0; i < I; i++) {
-            float v_i = c->ff_buf[i];
-            c->ff_buf[i] = (v_i > 0.0f) ? (v_i * v_i) : 0.0f;
-        }
-        matvec_q8(c, &lw->ffn_value, c->ff_buf, c->tmp_d);
-        for (int d = 0; d < D; d++) c->x[d] += c->tmp_d[d];
+/* Prefill ultra-rapide par paquets de BATCH_MAX (16) tokens : lit chaque poids 1 fois / 16 tokens ! */
+LASER_API const float *rwkv7_laser_prefill(LaserRwkv7Ctx *c, const int *tokens, int n_tokens, int compute_last_logits) {
+    if (!c || !tokens || n_tokens <= 0) return NULL;
+    const float *out = NULL;
+    int pos = 0;
+    while (pos < n_tokens) {
+        int B = n_tokens - pos;
+        if (B > BATCH_MAX) B = BATCH_MAX;
+        int is_last = (pos + B == n_tokens) ? compute_last_logits : 0;
+        out = forward_chunk(c, tokens + pos, B, is_last);
+        pos += B;
     }
-
-    if (!compute_logits) return NULL;
-
-    layer_norm(c->xn, c->x, c->final_norm_w, c->final_norm_b, D, c->norm_eps);
-    matvec_q8(c, &c->lm_head, c->xn, c->logits);
-    return c->logits;
+    return out;
 }
 
 LASER_API void rwkv7_laser_close(LaserRwkv7Ctx *c) {
     if (!c) return;
-    c->stop_flag = 1;
+    InterlockedExchange(&c->stop_flag, 1);
     for (int t = 1; t < c->n_threads; t++) {
         SetEvent(c->workers[t].evStart);
         WaitForSingleObject(c->workers[t].hThread, INFINITE);
@@ -839,11 +1238,11 @@ LASER_API void rwkv7_laser_close(LaserRwkv7Ctx *c) {
     }
     free(c->layers);
     free(c->conv_state); free(c->ffn_state); free(c->rec_state);
-    free(c->x); free(c->xn); free(c->delta); free(c->v_first);
-    free(c->xr); free(c->xw); free(c->xk); free(c->xv); free(c->xa); free(c->xg);
-    free(c->r); free(c->w); free(c->k); free(c->v); free(c->a); free(c->g);
-    free(c->kk); free(c->o); free(c->tmp_d);
-    free(c->lora_buf); free(c->ff_buf); free(c->logits);
+    free(c->bx); free(c->bxn); free(c->bv_first);
+    free(c->bxr); free(c->bxw); free(c->bxk); free(c->bxv); free(c->bxa); free(c->bxg);
+    free(c->br); free(c->bw); free(c->bk); free(c->bv); free(c->ba); free(c->bg);
+    free(c->bkk); free(c->bo); free(c->btmp); free(c->blora); free(c->blora_mid); free(c->bff); free(c->logits);
+    free(c->qx_data); free(c->qx_sc);
     UnmapViewOfFile(c->base);
     CloseHandle(c->hMap);
     CloseHandle(c->hFile);

@@ -6,8 +6,23 @@
   "parity_vs_pytorch_l4": {
     "tokenizer_exact": "25/25 (100%)",
     "tokens_exact": "6/6 (100%)",
-    "max_logit_err": 0.269,
-    "decode_tok_s": 14.2
+    "max_logit_err": 0.306,
+    "prefill_b16_tok_s_q8": 56.9,
+    "decode_tok_s_q8": 16.62,
+    "decode_tok_s_q4": 20.48
+  },
+  "hyper_laser_v2_2": {
+    "optimizations": [
+      "Batched GEMM prefill B=16 (L2 64-row tiling)",
+      "AVX2 int8xint8 maddubs_epi16 block-32 quantization",
+      "8-core parallel RWKV-7 LoRAs + 40 parallel heads",
+      "Native Q4_0 block-32 mode (2.23 Go) + Q8 lossless mode (3.24 Go)",
+      "O(1) 21.63 MB system state snapshot cache"
+    ],
+    "q8_prefill_b16_ms": 281.3,
+    "q8_decode_ms": 60.2,
+    "q4_prefill_b16_ms": 324.5,
+    "q4_decode_ms": 48.8
   },
   "o1_state_cache": {
     "state_mb": 21.63,
