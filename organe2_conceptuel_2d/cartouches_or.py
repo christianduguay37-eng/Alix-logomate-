@@ -61,6 +61,7 @@ def exporter_cartouche_jsonl(
     with path.open("w", encoding="utf-8", newline="\n") as fh:
         for f in valides:
             d = f.to_dict()
+            d["created_at"] = 0.0
             d["updated_at"] = 0.0  # Horodatage canonique -> empreinte SHA-256 100 % reproductible
             fh.write(json.dumps(d, ensure_ascii=False) + "\n")
 

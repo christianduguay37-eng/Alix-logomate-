@@ -311,10 +311,20 @@ class MemoirePratiqueMmap:
         best_rec: Optional[Dict[str, Any]] = None
         best_meta: Dict[str, Any] = {}
 
+        _NEG_VF = re.compile(
+            r"\b(?:ne|n)\s+[a-z']+\s+(?:pas|point|guere|jamais)\b|\b(?:n'est|n'a|guerissent|remplace|garde|peut|doit)\s+pas\b"
+        )
+        qa_norm = norm_ascii(q)
+        has_neg_q = bool(_NEG_VF.search(qa_norm))
+
         for sl, _ in top_cands:
             rec = self.slot_to_entry.get(sl)
             if rec is None or sl >= self.mem_pos.count:
                 continue
+            # Garde de polarité sur les paires Vrai/Faux ou REFUTE (éviter de réfuter un énoncé inversé VRAI !)
+            if rec["verdict"] == "REFUTE" or "VRAI" in str(rec["cat"]).upper():
+                if has_neg_q != bool(_NEG_VF.search(norm_ascii(rec["user"]))):
+                    continue
             sim_vec = float(np.dot(self.mem_pos.keys[sl], qv))
             shared_exact = q_exact & rec["mots_exacts"]
             shared_rac = q_rac & rec["racines"]

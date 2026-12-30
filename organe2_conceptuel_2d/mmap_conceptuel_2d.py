@@ -910,22 +910,31 @@ class SubstratConceptuelMmap:
         br_core = extract_content_tokens(btxt) - _NOISE_BR
         if len(br_core) < 2:
             return False, set()
+        # Vérifier les antonymes sur TOUS les mots (sans filtrer les stopwords comme "avant"/"après")
+        q_all = set(re.findall(r"[a-z0-9_-]{2,}", qa)) | q_toks
+        br_all = set(re.findall(r"[a-z0-9_-]{2,}", br_a)) | br_core
         for p_a, p_b in _ANTONYMS:
-            if (br_core & p_a) and not (q_toks & p_a) and (q_toks & p_b):
+            if (br_all & p_a) and not (q_all & p_a) and (q_all & p_b):
                 return False, set()
-            if (br_core & p_b) and not (q_toks & p_b) and (q_toks & p_a):
+            if (br_all & p_b) and not (q_all & p_b) and (q_all & p_a):
                 return False, set()
-        # Sens comparatif ("L3 plus rapide que L1" != "L1 plus rapide que L3") en retirant les mots communs ("cache")
-        if " plus " in br_a and " que " in br_a and " plus " in qa and " que " in qa:
-            bl_t = extract_content_tokens(br_a.split(" plus ", 1)[0]) - _NOISE_BR
-            br_t = extract_content_tokens(br_a.split(" que ", 1)[1]) - _NOISE_BR
-            ql_t = extract_content_tokens(qa.split(" plus ", 1)[0]) - _NOISE_BR
-            qr_t = extract_content_tokens(qa.split(" que ", 1)[1]) - _NOISE_BR
-            bl_diff = bl_t - br_t
-            br_diff = br_t - bl_t
-            if bl_diff and br_diff and ql_t and qr_t:
-                if (bl_diff & qr_t) and (br_diff & ql_t) and not (bl_diff & ql_t):
-                    return False, set()
+        # Sens comparatif ("L3 plus rapide que L1" != "L1 plus rapide que L3", "plus ... qu'un ...") en retirant les mots communs
+        _CMP_QUE = re.compile(r"\s+(?:que\s+|qu')")
+        if " plus " in br_a and " plus " in qa and _CMP_QUE.search(br_a) and _CMP_QUE.search(qa):
+            b_after = br_a.split(" plus ", 1)[1]
+            q_after = qa.split(" plus ", 1)[1]
+            b_parts = _CMP_QUE.split(b_after, maxsplit=1)
+            q_parts = _CMP_QUE.split(q_after, maxsplit=1)
+            if len(b_parts) == 2 and len(q_parts) == 2:
+                bl_t = extract_content_tokens(br_a.split(" plus ", 1)[0]) - _NOISE_BR
+                br_t = extract_content_tokens(b_parts[1]) - _NOISE_BR
+                ql_t = extract_content_tokens(qa.split(" plus ", 1)[0]) - _NOISE_BR
+                qr_t = extract_content_tokens(q_parts[1]) - _NOISE_BR
+                bl_diff = bl_t - br_t
+                br_diff = br_t - bl_t
+                if bl_diff and br_diff and ql_t and qr_t:
+                    if (bl_diff & qr_t) and (br_diff & ql_t) and not (bl_diff & ql_t):
+                        return False, set()
         return True, br_core
 
     def verifier_brulure_mneg(self, question: str, fiche: FicheConcept2D) -> tuple[bool, str]:

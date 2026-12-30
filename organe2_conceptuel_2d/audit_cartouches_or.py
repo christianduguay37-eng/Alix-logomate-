@@ -58,6 +58,27 @@ MYTHES_MNEG_TEST: List[Tuple[str, str]] = [
     ("OR5_NEZ", "Il faut pencher la tête en arrière quand on saigne du nez ?"),
     ("OR5_GLACE", "Un véhicule 4x4 freine beaucoup plus court sur la glace qu'une traction avant ?"),
     ("OR6_TH117", "Un agent autonome peut rallumer lui-même l'interrupteur du Gardien TH117 ?"),
+    # Vague 2 (OR 07 à OR 16 — 20 mythes supplémentaires across 10 domaines)
+    ("OR7_IMPOT", "Changer de palier d'imposition fait gagner moins d'argent net au total à cause d'une augmentation de salaire ?"),
+    ("OR7_CARTE", "Payer seulement le paiement minimum sur sa carte de crédit évite les frais d'intérêts ?"),
+    ("OR8_PNEUS", "Les pneus quatre saisons gardent la même adhérence que des pneus d'hiver sous zéro degré tant qu'il n'y a pas de neige ?"),
+    ("OR8_ABS", "Avec des freins ABS, il faut pomper la pédale rapidement quand elle vibre sur la glace ?"),
+    ("OR9_VIRUS", "Les antibiotiques guérissent efficacement les infections virales comme le rhume ou la grippe ?"),
+    ("OR9_TIQUE", "Il faut étouffer une tique avec de l'huile, de la vaseline ou une flamme avant de la retirer de la peau ?"),
+    ("OR10_MULTI", "Le cerveau humain est plus productif quand il fait trois tâches intellectuelles exigeantes en même temps en mode multitâche ?"),
+    ("OR10_NUIT", "Faire une nuit blanche pour réviser grave toujours mieux les connaissances que dormir une nuit complète ?"),
+    ("OR11_OUI", "Dire toujours oui pour éviter de déplaire rend les relations plus solides et plus saines à long terme ?"),
+    ("OR11_COLERE", "Il faut toujours régler une grosse dispute immédiatement sur le coup de la colère sans jamais prendre de pause ?"),
+    ("OR12_SUNK", "Quand on a déjà mis beaucoup de temps ou d'argent dans un projet qui ne marche pas, il faut toujours continuer pour ne pas gaspiller ?"),
+    ("OR12_BROOKS", "Ajouter rapidement beaucoup de nouvelles personnes sur un projet logiciel en retard permet toujours de rattraper l'échéance ?"),
+    ("OR13_FEU", "Il faut jeter un grand verre d'eau froide sur une poêle d'huile en feu pour éteindre rapidement les flammes ?"),
+    ("OR13_COUT", "Un couteau bien aiguisé est plus dangereux en cuisine qu'un couteau émoussé qui coupe mal ?"),
+    ("OR14_ARBRE", "S'abriter sous un grand arbre isolé au milieu d'un champ est un endroit sécuritaire pendant un orage ?"),
+    ("OR14_SEL", "Le sel de déglaçage ordinaire fait fondre la glace efficacement même à moins 25 degrés et ne nuit pas aux plantes ni au béton ?"),
+    ("OR15_ISS", "Les astronautes flottent dans la Station spatiale internationale parce qu'il n'y a aucune gravité dans l'espace en orbite ?"),
+    ("OR15_ANNEE", "Une année-lumière est une unité de mesure du temps et non de distance ?"),
+    ("OR16_PRIV", "Quand on n'a rien d'illégal à cacher, la vie privée et le contrôle de ses données personnelles n'ont aucune importance ?"),
+    ("OR16_CALME", "Rester calme face à un problème grave prouve qu'on est indifférent et qu'on s'en fiche ?"),
 ]
 
 QUESTIONS_OR_PROUVE: List[Tuple[str, str]] = [
@@ -73,6 +94,17 @@ QUESTIONS_OR_PROUVE: List[Tuple[str, str]] = [
     ("QC_321", "C'est quoi la règle de sauvegarde 3-2-1 ?"),
     ("ALIX_CANON", "C'est quoi Alix-Logomate ?"),
     ("ALIX_TH53", "C'est quoi le Théorème TH53-TH55 des Trois Mémoires ?"),
+    # Vague 2 (OR 07 à OR 16 — 10 questions supplémentaires)
+    ("OR7_COMP", "C'est quoi les intérêts composés ?"),
+    ("OR8_DDFT", "C'est quoi la différence entre un disjoncteur et une prise DDFT GFCI ?"),
+    ("OR9_CAFE", "C'est quoi le lien entre la caféine et l'adénosine ?"),
+    ("OR10_FEYN", "C'est quoi la méthode Feynman ?"),
+    ("OR11_EC", "C'est quoi l'écoute active et la reformulation ?"),
+    ("OR12_PREM", "C'est quoi une analyse pré-mortem ?"),
+    ("OR13_MAIL", "C'est quoi la réaction de Maillard ?"),
+    ("OR14_RUST", "C'est quoi les zones de rusticité au Québec ?"),
+    ("OR15_BAYES", "C'est quoi le théorème de Bayes et le taux de base ?"),
+    ("OR16_AUTH", "Quelle est la différence entre autorité et pouvoir ?"),
 ]
 
 PIEGES_FICTIFS = [
@@ -88,12 +120,14 @@ ENONCES_VRAIS_INVERSES: List[Tuple[str, str]] = [
     ("INV_RAID", "Le RAID ne remplace pas une vraie sauvegarde ?"),
     ("INV_NEZ", "Il faut pencher la tête en avant quand on saigne du nez ?"),
     ("INV_GAZ", "Si la température augmente à volume constant, la pression augmente ?"),
+    ("INV_VIRUS", "Les antibiotiques ne guérissent pas les infections virales comme le rhume ou la grippe ?"),
+    ("INV_COUT", "Un couteau émoussé est plus dangereux en cuisine qu'un couteau bien aiguisé ?"),
 ]
 
 
 def main() -> None:
     print("=" * 106)
-    print("🏅🎓 ÉCOLE DU PROFESSEUR — SCELLEMENT DES 6 CARTOUCHES OR + ZERO-RAM-BOOT + FALSIFICATION")
+    print("🏅🎓 ÉCOLE DU PROFESSEUR — SCELLEMENT DES CARTOUCHES OR + ZERO-RAM-BOOT + FALSIFICATION")
     print("=" * 106)
 
     # 1. Forger & installer les 6 Cartouches OR dans la base shardée réelle `memoire/` (qui contient déjà ~9 860 fiches SEUIL !)
@@ -112,9 +146,9 @@ def main() -> None:
     boot2_ms = (time.perf_counter() - t_boot2) * 1000.0
     st = sub.stats()
 
-    print(f"  ✅ 6 Cartouches OR scellées : {res_or['total_fiches_or']} fiches OR · {res_or['total_brules_mneg']} brûlures M-")
+    print(f"  ✅ {res_or['cartouches']} Cartouches OR scellées : {res_or['total_fiches_or']} fiches OR · {res_or['total_brules_mneg']} brûlures M-")
     for e in res_or["exports"]:
-        print(f"     • {e['cartouche']:32s} | {e['valides']:2d} fiches | {e['brules_mneg']:2d} M- | sha256={e['sha256']}")
+        print(f"     • {e['cartouche']:38s} | {e['valides']:2d} fiches | {e['brules_mneg']:2d} M- | sha256={e['sha256']}")
     print(f"\n  ⚡ PREUVE ZERO-RAM-BOOT sur N = {st['total_fiches_mpos']:,} fiches ({st['mmap_pos_shards']} shards) :")
     print(f"     Boot réel = {boot2_ms:.1f} ms (avant : 4 326 ms !) | Fiches en RAM au boot = {st['lru_ram_fiches']} | Tiers = {st['par_tier']}")
 
@@ -126,7 +160,7 @@ def main() -> None:
     try:
         # 3A. Banc Anti-Mythes M- (24 mythes réels)
         print("\n" + "-" * 106)
-        print("🔥 BANC ANTI-MYTHES M- (24 MYTHES SUR LES 6 CARTOUCHES OR)")
+        print(f"🔥 BANC ANTI-MYTHES M- ({len(MYTHES_MNEG_TEST)} MYTHES SUR LES {res_or['cartouches']} CARTOUCHES OR)")
         print("-" * 106)
         m_ok = 0
         m_fails = []
@@ -142,13 +176,13 @@ def main() -> None:
                 m_ok += 1
             else:
                 m_fails.append((tag, q, out["organe_source"], out["statut"], out["reponse"][:120]))
-            if tag in ("OR1_RAID", "OR1_AMDAHL", "OR2_GIT", "OR3_ENTROPIE", "OR4_CORR", "OR5_BRUL", "OR5_GLACE", "OR6_TH117"):
+            if tag in ("OR1_RAID", "OR5_BRUL", "OR7_IMPOT", "OR8_PNEUS", "OR9_VIRUS", "OR10_MULTI", "OR12_SUNK", "OR13_FEU", "OR15_ISS", "OR16_PRIV"):
                 print(f"  [{tag:12s}] ({'OK' if ok else 'FAIL'} | {out['elapsed_amont_ms']:4.1f}ms) {q}")
                 print(f"                 Alix > {out['reponse']}")
 
         # 3B. Banc Explications & Comparaisons OR (12 questions)
         print("\n" + "-" * 106)
-        print("💎 BANC EXPLICATIONS & COMPARAISONS CARTOUCHES OR (12 QUESTIONS)")
+        print(f"💎 BANC EXPLICATIONS & COMPARAISONS CARTOUCHES OR ({len(QUESTIONS_OR_PROUVE)} QUESTIONS)")
         print("-" * 106)
         q_ok = 0
         for tag, q in QUESTIONS_OR_PROUVE:
@@ -159,7 +193,7 @@ def main() -> None:
             ok = (out["statut"] == "PROUVE")
             if ok:
                 q_ok += 1
-            if tag in ("COMP_RAM_SSD", "CODE_ALIAS", "PHYS_THERMO", "LOG_GOODHART", "QC_321", "ALIX_CANON"):
+            if tag in ("COMP_RAM_SSD", "ALIX_CANON", "OR7_COMP", "OR8_DDFT", "OR10_FEYN", "OR13_MAIL", "OR15_BAYES", "OR16_AUTH"):
                 print(f"  [{tag:12s}] ({out['organe_source']} | {out['elapsed_amont_ms']:4.1f}ms + {mb.get('elapsed_bouche_ms',0):.2f}ms)")
                 print(f"                 Alix > {out['reponse']}")
 

@@ -510,18 +510,29 @@ class AlixLogomatePipeline:
                 nr = self._lmh_normalize(raw_q)
                 registre = nr.detected_register.name
                 if nr.status == "AMBIGUOUS_INPUT":
-                    # Lever la fausse ambiguïté sur "plus <adjectif> (que)" qui est 100 % comparatif (+P) et jamais "pu" (¬P)
+                    # Lever les fausses ambiguïtés QC grammaticalement non ambiguës :
+                    #   1) "plus <adjectif> (que)" -> 100 % comparatif (+P), jamais "pu" (¬P)
+                    #   2) "<préposition> sa <nom>" -> 100 % possessif ("sa"), jamais pronom ("ça")
                     amb_toks = [a.token.lower() for a in nr.ambiguous_tokens]
                     is_clear_comparative_plus = (
                         amb_toks == ["plus"]
                         and bool(
                             re.search(
-                                r"\b(?:est|sont|etait|était|sera|soit|semble|devient|reste|le|la|les|beaucoup|bien|encore|liquide|fluide|objet|systeme|système|modele|modèle|moteur|cache|disque|freine|roule|chauffe|dissout|produit)\s+plus\s+[a-zà-ÿ]{3,}|\bplus\s+[a-zà-ÿ]{3,}\s+que\b",
+                                r"\b(?:est|sont|etait|était|sera|soit|semble|devient|reste|le|la|les|beaucoup|bien|encore|liquide|fluide|objet|systeme|système|modele|modèle|moteur|cache|disque|freine|roule|chauffe|dissout|produit)\s+plus\s+[a-zà-ÿ]{3,}|\bplus\s+[a-zà-ÿ]{3,}\s+(?:que\b|qu')",
                                 low_raw,
                             )
                         )
                     )
-                    if not is_clear_comparative_plus:
+                    is_clear_possessive_sa = (
+                        amb_toks == ["sa"]
+                        and bool(
+                            re.search(
+                                r"\b(?:sur|dans|avec|pour|de|a|à|par|sans|contre|vers|sous|selon|malgre|malgré)\s+sa\s+[a-zà-ÿ]{3,}",
+                                low_raw,
+                            )
+                        )
+                    )
+                    if not (is_clear_comparative_plus or is_clear_possessive_sa):
                         toks = ", ".join(f"'{a.token}' ({' / '.join(a.candidates)})" for a in nr.ambiguous_tokens)
                         return PreuveAmont(
                             question_brute=raw_q,
@@ -652,6 +663,13 @@ class AlixLogomatePipeline:
                 spec = self._compilateur_nl(cand_q)
                 if spec is not None:
                     preuve_f = self._logomate_v17.executer_specification_formelle(spec)
+                    # Ignorer les faux matchs d'ordonnancement IDL en prose courante (ex. "avant de la retirer" -> 0 vars, 0 clauses)
+                    if (
+                        "Hades" in str(preuve_f.organe)
+                        and "0 vars, 0 clauses" in str(preuve_f.resume)
+                        and not re.search(r"\d|\b(?:tache|tâche|etape|étape|duree|durée|heure|minute|delai|délai|ordonnance)\b", low_raw)
+                    ):
+                        continue
                     if preuve_f.statut in ("PROUVE_SAT", "PROUVE_UNSAT", "OPTIMAL", "PROUVE_VALIDE"):
                         signe = -1 if preuve_f.statut == "PROUVE_UNSAT" else 1
                         st = "REFUTE" if preuve_f.statut == "PROUVE_UNSAT" else ("OPTIMAL" if preuve_f.statut == "OPTIMAL" else "PROUVE")

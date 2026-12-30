@@ -847,6 +847,9 @@ OR_06_ALIX_LOGOMATE_CANON: List[FicheConcept2D] = [
 ]
 
 
+from professeur_cartouches_or_vague2_a import CARTOUCHES_VAGUE_2A
+from professeur_cartouches_or_vague2_b import CARTOUCHES_VAGUE_2B
+
 TOUTES_LES_CARTOUCHES_OR: Dict[str, List[FicheConcept2D]] = {
     "or_01_informatique_systemes": OR_01_INFORMATIQUE_SYSTEMES,
     "or_02_code_ingenierie": OR_02_CODE_INGENIERIE,
@@ -854,6 +857,8 @@ TOUTES_LES_CARTOUCHES_OR: Dict[str, List[FicheConcept2D]] = {
     "or_04_logique_esprit_critique": OR_04_LOGIQUE_ESPRIT_CRITIQUE,
     "or_05_securite_sante_qc": OR_05_SECURITE_SANTE_QC,
     "or_06_alix_logomate_canon": OR_06_ALIX_LOGOMATE_CANON,
+    **CARTOUCHES_VAGUE_2A,
+    **CARTOUCHES_VAGUE_2B,
 }
 
 
@@ -861,7 +866,7 @@ def forger_et_sceller_cartouches_or(
     sub: SubstratConceptuelMmap | None = None,
     out_dir: pathlib.Path = CARTOUCHES_DIR,
 ) -> Dict[str, object]:
-    """Exporte les 6 Cartouches Fondatrices OR en `.jsonl` scellés et les grave si `sub` est fourni."""
+    """Exporte toutes les Cartouches Fondatrices OR en `.jsonl` scellés et les grave si `sub` est fourni."""
     rapports_export = []
     tot_fiches = 0
     tot_brules = 0
@@ -887,8 +892,8 @@ def forger_et_sceller_cartouches_or(
 
 if __name__ == "__main__":
     res = forger_et_sceller_cartouches_or()
-    print("=" * 96)
-    print(f"🏅 6 CARTOUCHES FONDATRICES OR SCELLÉES : {res['total_fiches_or']} fiches OR | {res['total_brules_mneg']} brûlures M-")
+    print("=" * 98)
+    print(f"🏅 {res['cartouches']} CARTOUCHES FONDATRICES OR SCELLÉES : {res['total_fiches_or']} fiches OR | {res['total_brules_mneg']} brûlures M-")
     for e in res["exports"]:
-        print(f"   • {e['cartouche']:32s} | {e['valides']:2d} fiches | {e['brules_mneg']:2d} M- | sha256={e['sha256']}")
-    print("=" * 96)
+        print(f"   • {e['cartouche']:38s} | {e['valides']:2d} fiches | {e['brules_mneg']:2d} M- | sha256={e['sha256']}")
+    print("=" * 98)
