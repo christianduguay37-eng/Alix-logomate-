@@ -49,7 +49,7 @@ from alix_2d_schema import FicheConcept2D, norm_ascii
 from cascade_sources_0llm import CascadeSources0LLM
 from competences_operationnelles import executer_competence_operationnelle
 from distillateur_amont_0llm import distiller_en_alix_2d_0llm
-from etat_interne_veralume import EtatInterneVeralume
+from etat_interne_veralume import EtatInterneVeralume, detecter_signal_humain
 from executeur_outils_pc import ExecuteurOutilsPC, ResultatOutilPC
 from immunite_logomate import ImmuniteLogomate
 from memoire_pratique_mmap import MemoirePratiqueMmap
@@ -554,7 +554,7 @@ class AlixLogomatePipeline:
                         amb_toks == ["sa"]
                         and bool(
                             re.search(
-                                r"\b(?:sur|dans|avec|pour|de|a|à|par|sans|contre|vers|sous|selon|malgre|malgré|sortir|prendre|garder|perdre|montrer|laisser|proteger|protéger|payer|vendre|changer|verifier|vérifier|suivre|reduire|réduire|augmenter|doubler|couper|fermer|ouvrir|tenir|donner|mettre|faire)\s+sa\s+[a-zà-ÿ]{3,}",
+                                r"\b(?:sur|dans|avec|pour|de|a|à|par|sans|contre|vers|sous|selon|malgre|malgré|pourquoi|sortir|prendre|garder|perdre|montrer|laisser|proteger|protéger|payer|vendre|changer|verifier|vérifier|suivre|reduire|réduire|augmenter|doubler|couper|fermer|ouvrir|tenir|donner|mettre|faire)\s+sa\s+[a-zà-ÿ]{3,}|\bsa\s+propre\s+[a-zà-ÿ]{3,}",
                                 low_raw,
                             )
                         )
@@ -674,6 +674,29 @@ class AlixLogomatePipeline:
                         "operationnel_verbatim": True,
                         "modele_scenario": res_sc["modele"],
                         "data": res_sc.get("data") or {},
+                    },
+                )
+
+        # 1G. État Vivant d'Humour & Répartie Pince-sans-rire (0 token · Coupe-circuit Violation Bénigne en urgence)
+        if self.etat_interne is not None:
+            sig_hum = detecter_signal_humain(raw_q)["signal"]
+            res_hum = self.etat_interne.humour.repondre_humour_ou_taquinerie(raw_q, signal_humain=sig_hum)
+            if res_hum is not None:
+                return PreuveAmont(
+                    question_brute=raw_q,
+                    question_normalisee=q_norm,
+                    registre_qc=registre,
+                    organe_source=f"Humour_Vivant/{res_hum['type']}",
+                    statut="PROUVE",
+                    signe_logique=1,
+                    synthese_niveau0=res_hum["reponse"],
+                    faits_prouves=[res_hum["reponse"]],
+                    alertes_lucifer=alertes_in,
+                    elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                    details={
+                        "operationnel_verbatim": True,
+                        "humour_theme": res_hum["theme"],
+                        "humour_hid": res_hum["hid"],
                     },
                 )
 

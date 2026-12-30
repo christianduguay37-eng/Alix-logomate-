@@ -717,8 +717,8 @@ def extraire_plan_parole(preuve: Any, morpho: MorphologieFR) -> PlanParole:
             valeurs_critiques=crit,
         )
 
-    # 1C. Sorties opérationnelles exactes (Calculateurs exacts, Documents QC, Playbooks procéduraux, Scénarios)
-    if det.get("operationnel_verbatim") or org.startswith(("Competence_Operationnelle/", "Memoire_Procedurale_Mmap/", "Moteur_Scenarios/")):
+    # 1C. Sorties opérationnelles exactes (Calculateurs exacts, Documents QC, Playbooks procéduraux, Scénarios, Humour)
+    if det.get("operationnel_verbatim") or org.startswith(("Competence_Operationnelle/", "Memoire_Procedurale_Mmap/", "Moteur_Scenarios/", "Humour_Vivant/")):
         return PlanParole(
             "OPERATIONNEL_DIRECT",
             reg,

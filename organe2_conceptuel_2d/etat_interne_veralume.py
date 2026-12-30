@@ -63,6 +63,7 @@ if str(_HERE) not in sys.path:
 
 from alix_2d_schema import norm_ascii
 from curiosite_esprit_critique import GestionnaireCuriositeEtCritique
+from humour_vivant_0token import MoteurHumourVivant
 from memoire_hopfield_mmap import MemoireHopfieldMmap
 from mmap_conceptuel_2d import MorphoLexicalEncoder256
 
@@ -212,6 +213,7 @@ class EtatInterneVeralume:
         self._conn.execute("PRAGMA synchronous=NORMAL;")
         self._init_db()
         self.curiosite_critique = GestionnaireCuriositeEtCritique(self._conn)
+        self.humour = MoteurHumourVivant(self._conn)
 
         # Charger l'état persistant (continuité vivante inter-sessions !)
         self.etat: Dict[str, Any] = self._charger_etat()
@@ -325,6 +327,7 @@ class EtatInterneVeralume:
             "curiosite_K": 0.42,
             "frontiere_curiosite": 0,
             "vigilance_critique": 0.28,
+            "humour_L": 0.30,
             "derniere_initiative": None,
         }
 
@@ -665,6 +668,15 @@ class EtatInterneVeralume:
             substrat_2d=substrat_2d,
         )
 
+        humour_l = MoteurHumourVivant.calculer_etat_humour(
+            prev_humour=float(st.get("humour_L", 0.30)),
+            signal_humain=sig_h["signal"],
+            est_interaction_humour=organe_source.startswith("Humour_Vivant/"),
+            delta_cog=d_cog,
+            vigilance_critique=cc_res["vigilance_critique"],
+            statut_amont=statut_amont,
+        )
+
         # 10. Évaluation d'Initiative Spontanée Encadrée (gouvernée par seuils internes + TH117 !)
         tel = self.prise_de_terre_silicium()
         initiative = self._evaluer_initiative_spontanee(
@@ -706,6 +718,7 @@ class EtatInterneVeralume:
             "curiosite_K": cc_res["curiosite_K"],
             "frontiere_curiosite": cc_res["frontiere_ouverte"],
             "vigilance_critique": cc_res["vigilance_critique"],
+            "humour_L": humour_l,
             "prise_de_terre": tel,
             "derniere_initiative": initiative,
         })
@@ -811,6 +824,7 @@ class EtatInterneVeralume:
             "curiosite_K": st.get("curiosite_K", 0.42),
             "frontiere_curiosite": st.get("frontiere_curiosite", 0),
             "vigilance_critique": st.get("vigilance_critique", 0.28),
+            "humour_L": st.get("humour_L", 0.30),
             "signal_humain": st["dernier_signal_humain"],
             "intentions_actives": len(self.diagnostiquer_intentions()),
             "r0_norme": st["r0_norme"],
