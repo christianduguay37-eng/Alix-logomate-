@@ -717,7 +717,16 @@ def extraire_plan_parole(preuve: Any, morpho: MorphologieFR) -> PlanParole:
             valeurs_critiques=crit,
         )
 
-    # 1C. Mémoire Pratique & Sagesse Québécoise (.mmap 0-token : dialogue, code, recadrage, premiers soins)
+    # 1C. Sorties opérationnelles exactes (Calculateurs exacts, Documents QC, Playbooks procéduraux)
+    if det.get("operationnel_verbatim") or org.startswith(("Competence_Operationnelle/", "Memoire_Procedurale_Mmap/")):
+        return PlanParole(
+            "OPERATIONNEL_DIRECT",
+            reg,
+            sig if sig != 0 else 1,
+            {"CONTENU_OPERATIONNEL": (preuve.synthese_niveau0 or "").strip()},
+        )
+
+    # 1D. Mémoire Pratique & Sagesse Québécoise (.mmap 0-token : dialogue, code, recadrage, premiers soins)
     if org == "Memoire_Pratique_QC_Mmap":
         rep_p = (preuve.faits_prouves[0] if preuve.faits_prouves else preuve.synthese_niveau0).strip()
         return PlanParole("PRATIQUE_DIRECT", reg, sig if sig != 0 else 1, {"REPONSE_PRATIQUE": rep_p})
@@ -1417,6 +1426,21 @@ class BoucheVivanteMmap:
                 "registre": plan.registre,
                 "elapsed_bouche_ms": round((time.perf_counter() - t0) * 1000.0, 2),
                 "invariance_ok": True,
+            }
+
+        # Contrat strict pour sorties opérationnelles exactes (calculateurs, documents QC, playbooks)
+        if plan.acte == "OPERATIONNEL_DIRECT":
+            cand = plan.slots["CONTENU_OPERATIONNEL"]
+            ok_s = True
+            if verifier_signe_fn is not None:
+                ok_s, _ = verifier_signe_fn(preuve, cand)
+            return cand, {
+                "niveau_bouche": "VIVANTE_MMAP_0TOKEN",
+                "tokens_bouche": 0,
+                "acte": "OPERATIONNEL_DIRECT",
+                "registre": plan.registre,
+                "elapsed_bouche_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+                "invariance_ok": ok_s,
             }
 
         # Réponse pratique ancrée dans MemoirePratiqueMmap (déjà en voix Alix FR/QC 50/50, vérifiée signe + fluidité)

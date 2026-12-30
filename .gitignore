@@ -29,6 +29,7 @@ venv/
 _test_substrat_tmp/
 substrat_vivant/
 Resultats_*/
+journal_outils_pc.jsonl
 
 # OS / IDE
 .DS_Store

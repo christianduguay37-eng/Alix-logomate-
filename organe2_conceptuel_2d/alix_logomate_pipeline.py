@@ -47,9 +47,12 @@ if str(_HERE) not in sys.path:
 
 from alix_2d_schema import FicheConcept2D, norm_ascii
 from cascade_sources_0llm import CascadeSources0LLM
+from competences_operationnelles import executer_competence_operationnelle
 from distillateur_amont_0llm import distiller_en_alix_2d_0llm
+from executeur_outils_pc import ExecuteurOutilsPC, ResultatOutilPC
 from immunite_logomate import ImmuniteLogomate
 from memoire_pratique_mmap import MemoirePratiqueMmap
+from memoire_procedurale_mmap import MemoireProceduraleMmap
 from mmap_conceptuel_2d import SubstratConceptuelMmap
 from moteur_raisonnement_2d import (
     ChaineRaisonnement2D,
@@ -183,6 +186,8 @@ class AlixLogomatePipeline:
         substrat_2d: SubstratConceptuelMmap,
         bouche: Any = None,
         memoire_pratique: Optional[MemoirePratiqueMmap] = None,
+        memoire_procedurale: Optional[MemoireProceduraleMmap] = None,
+        executeur_pc: Optional[ExecuteurOutilsPC] = None,
         source_cherche: Optional[Callable[[str], Optional[str]]] = None,
         enable_web: bool = False,
         enable_c_core: bool = True,
@@ -193,11 +198,14 @@ class AlixLogomatePipeline:
         enable_cortex_bridge: bool = True,
         enable_arborescence: bool = True,
         enable_immunite: bool = True,
+        enable_competences_op: bool = True,
     ):
         self.substrat_2d = substrat_2d
         self.moteur_2d = MoteurRaisonnement2D(substrat_2d)
         self.bouche = bouche
         self.memoire_pratique = memoire_pratique
+        self.memoire_procedurale = memoire_procedurale
+        self.enable_competences_op = enable_competences_op
 
         # Cascade souveraine hors-ligne (Wikipédia FR Parquet + Cathédrale locale + Web optionnel)
         self._cascade_sources = CascadeSources0LLM(enable_web=enable_web)
@@ -232,6 +240,8 @@ class AlixLogomatePipeline:
 
         # Couche 4 : Immunité & Sécurité Souveraine (TH117, PSI, VERITAS, F9, Lucifer, Panthéon)
         self.immunite = ImmuniteLogomate() if enable_immunite else None
+        # Niveau 1 Opérationnel : Exécuteur d'outils PC local verrouillé par TH117 + journal SHA-256
+        self.executeur_pc = executeur_pc if executeur_pc is not None else ExecuteurOutilsPC(immunite=self.immunite)
 
         # Handles des organes Amont 0-token
         self._lmh_normalize = None
@@ -461,6 +471,9 @@ class AlixLogomatePipeline:
             "traducteur_sens_18_domaines": self._ts_traduire is not None,
             "substrat_2d_mmap": True,
             "memoire_pratique_qc_mmap": self.memoire_pratique is not None and len(self.memoire_pratique.entries) > 0,
+            "executeur_outils_pc_th117": self.executeur_pc is not None,
+            "competences_operationnelles_0token": bool(self.enable_competences_op),
+            "memoire_procedurale_playbooks_mmap": self.memoire_procedurale is not None and self.memoire_procedurale.stats()["total_procedures"] > 0,
             "c_core_10_cartouches_dll": self._c_bridge is not None,
             "arborescence_v15_lazy": self._arbo_available,
             "distillateur_amont_0llm": True,
@@ -596,7 +609,33 @@ class AlixLogomatePipeline:
                 synthese_niveau0=op_json,
                 action_pc_json=op_json,
                 elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                details={"op_pc": op_pc},
             )
+
+        # 1E. Niveau 2 Opérationnel — Calculateurs Exacts & Générateurs de Documents QC (0 token)
+        if self.enable_competences_op:
+            res_op = executer_competence_operationnelle(raw_q)
+            if res_op is not None:
+                return PreuveAmont(
+                    question_brute=raw_q,
+                    question_normalisee=q_norm,
+                    registre_qc=registre,
+                    organe_source=f"Competence_Operationnelle/{res_op.competence}",
+                    statut="PROUVE",
+                    signe_logique=1,
+                    synthese_niveau0=res_op.synthese,
+                    faits_prouves=res_op.faits_prouves,
+                    alertes_lucifer=alertes_in,
+                    elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                    details={
+                        "operationnel_verbatim": True,
+                        "competence": res_op.competence,
+                        "categorie": res_op.categorie,
+                        "est_document": res_op.est_document,
+                        "nom_fichier_suggere": res_op.nom_fichier_suggere,
+                        "data": res_op.details,
+                    },
+                )
 
         # 2A. Bus Unifié Total (22 Solveurs Kernel sur préfixes explicites `stoich:`, `smt:`, `lmh:`...)
         if self._bus_unifie is not None and low_raw.startswith(_BUS_PREFIXES):
@@ -768,6 +807,33 @@ class AlixLogomatePipeline:
                 elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
                 details={"chaine_2d": chaine_2d},
             )
+
+        # 2E-proc. Niveau 3 Opérationnel — Mémoire Procédurale `.mmap` (Playbooks OR étape par étape)
+        if self.memoire_procedurale is not None:
+            hit_proc = self.memoire_procedurale.chercher(raw_q) or (
+                self.memoire_procedurale.chercher(q_norm) if q_norm != raw_q else None
+            )
+            if hit_proc is not None:
+                proc_obj = hit_proc["procedure"]
+                return PreuveAmont(
+                    question_brute=raw_q,
+                    question_normalisee=q_norm,
+                    registre_qc=registre,
+                    organe_source=f"Memoire_Procedurale_Mmap/{proc_obj.domaine}",
+                    statut="PROUVE",
+                    signe_logique=1,
+                    synthese_niveau0=hit_proc["texte_execution"],
+                    faits_prouves=[proc_obj.titre] + proc_obj.etapes[:3],
+                    alertes_lucifer=alertes_in,
+                    elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                    details={
+                        "operationnel_verbatim": True,
+                        "pid": proc_obj.pid,
+                        "score_proc": hit_proc["score"],
+                        "tier": proc_obj.tier,
+                        "cartouche": proc_obj.cartouche,
+                    },
+                )
 
         # 2E-ter. Mémoire Pratique & Dialogue QC `.mmap` PRIORITAIRE sur les situations personnelles / code / premiers soins
         is_def_or_comp = bool(re.match(r"^(?:c'est\s+quoi|cest\s+quoi|qu'est-ce\s+que|explique(?:-moi)?|quelle?\s+est\s+la\s+diff[ée]rence|qui\s+es-tu)\b", low_raw))
@@ -1047,6 +1113,14 @@ class AlixLogomatePipeline:
             "psi_ok": True,
             "stats_bouche": getattr(self.bouche, "last_stats", None),
         }
+
+    def executer_action_pc(
+        self,
+        op_pc: Dict[str, Any],
+        confirm_fn: Optional[Callable[[str, Dict[str, Any]], bool]] = None,
+    ) -> ResultatOutilPC:
+        """Exécute localement une commande `<OP_JSON>` validée sous Gardien TH117 + journal SHA-256."""
+        return self.executeur_pc.executer(op_pc, confirm_fn=confirm_fn)
 
     def repondre(self, question: str, auto_apprendre: bool = True) -> Dict[str, Any]:
         preuve = self.resoudre_amont(question, auto_apprendre=auto_apprendre)

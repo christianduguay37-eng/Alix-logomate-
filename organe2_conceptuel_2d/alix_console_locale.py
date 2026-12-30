@@ -33,9 +33,15 @@ from bouche_vivante_mmap import BoucheVivanteMmap
 from cartouches_or import CARTOUCHES_DIR, installer_toutes_cartouches_or
 from distillateur_amont_0llm import distiller_en_alix_2d_0llm
 from memoire_pratique_mmap import MemoirePratiqueMmap
+from memoire_procedurale_mmap import (
+    PLAYBOOKS_OR_DIR,
+    MemoireProceduraleMmap,
+    parser_commande_apprendre_procedure,
+)
 from mmap_conceptuel_2d import SubstratConceptuelMmap
 from moisson_langue_machine import executer_moisson_complete
 from professeur_cartouches_or import forger_et_sceller_cartouches_or
+from professeur_playbooks_or import forger_et_sceller_playbooks_or
 from socle_initial_alix import initialiser_socle_alix
 
 
@@ -82,6 +88,8 @@ def main() -> None:
     ap.add_argument("--store", type=str, default=str(_HERE / "memoire"))
     ap.add_argument("--store-parole", type=str, default=str(_HERE / "memoire_parole"))
     ap.add_argument("--store-pratique", type=str, default=str(_HERE / "memoire_pratique"))
+    ap.add_argument("--store-procedures", type=str, default=str(_HERE / "memoire_procedurale"))
+    ap.add_argument("--no-exec-pc", action="store_true", help="N'exécute pas automatiquement les outils PC en lecture seule (affiche uniquement <OP_JSON>)")
     ap.add_argument("--bouche", type=str, default="vivante", choices=["vivante", "zero", "rwkv7"], help="Bouche aval : vivante (0-token .mmap, défaut), zero (brut), ou rwkv7 (hérité)")
     ap.add_argument("--laser", type=str, default=_pick_default_laser())
     ap.add_argument("--vocab", type=str, default=_pick_default_vocab())
@@ -100,6 +108,12 @@ def main() -> None:
             installer_toutes_cartouches_or(sub)
 
     mem_pratique = MemoirePratiqueMmap(pathlib.Path(args.store_pratique), dim=256, max_slots=16384)
+    mem_proc = MemoireProceduraleMmap(pathlib.Path(args.store_procedures), dim=256, max_slots=4096)
+    if mem_proc.stats()["total_procedures"] == 0:
+        if list(PLAYBOOKS_OR_DIR.glob("*.jsonl")):
+            mem_proc.importer_cartouches_dossier(PLAYBOOKS_OR_DIR)
+        else:
+            forger_et_sceller_playbooks_or(mem_proc)
 
     laser_engine: AlixRwkv7LaserEngine | None = None
     bouche_vivante: BoucheVivanteMmap | None = None
@@ -129,16 +143,25 @@ def main() -> None:
         substrat_2d=sub,
         bouche=bouche_adapter,
         memoire_pratique=mem_pratique,
+        memoire_procedurale=mem_proc,
         enable_web=args.web,
     )
+
+    def _confirmer_humain(op: str, spec: dict) -> bool:
+        cible = spec.get("target") or spec.get("path") or ""
+        rep_c = input(f"\n🛡️ [CONFIRMATION HUMAINE TH117] Autoriser `{op}` sur « {cible} » ? [o/N] > ").strip().lower()
+        return rep_c in ("o", "oui", "y", "yes")
 
     show_trace = False
     print("=" * 98)
     print("🌿 ALIX-LOGOMATE — VRAI FLUX AMONT (0-TOKEN) -> BOUCHE (AVAL UNIQUEMENT)")
     print(f"   Organes Amont : {pipe.organes_actifs()}")
     print(f"   Bouche Aval   : {bouche_desc}")
+    print(f"   Playbooks OR  : {mem_proc.stats()['total_procedures']} procédures exécutables (.mmap)")
     print(f"   Web 0-LLM     : {'ON' if args.web else 'OFF (100 % hors-ligne)'}")
-    print("   Commandes     : /trace | /organes | /mmap | /cartouches | /promouvoir <concept> | /parole | /corriger <phrase> | /web on|off | /enseigner <sujet>::<texte> | /quitter")
+    print("   Commandes     : /trace | /organes | /mmap | /cartouches | /playbooks | /diag | /journal_pc")
+    print("                   /apprendre_procedure <Titre :: Etape 1 | Etape 2 :: INTERDIT: ...> | /save_doc [nom.txt]")
+    print("                   /promouvoir <concept> | /enseigner <sujet>::<texte> | /corriger <phrase> | /th117 stop|start | /quitter")
     print("=" * 98)
 
     last_out = None
@@ -202,6 +225,59 @@ def main() -> None:
                 pipe._cascade_sources.enable_web = False
                 print("  [Web Ouvert 0-LLM : DÉSACTIVÉ (Cathédrale + Wiki FR hors-ligne toujours actifs)]")
                 continue
+            if low == "/playbooks":
+                st_pr = mem_proc.stats()
+                print(f"  [Mémoire Procédurale .mmap] {st_pr['total_procedures']} procédures | tiers={st_pr['par_tier']} | domaines={st_pr['par_domaine']}")
+                for it in mem_proc.lister():
+                    print(f"    - [{it['tier']}] ({it['domaine']}) {it['titre']}")
+                continue
+            if low == "/diag":
+                r_diag = pipe.executer_action_pc({"op": "diag_pc", "target": "localhost"})
+                print(f"\nAlix [OUTIL PC · {r_diag.statut} · {r_diag.elapsed_ms:.1f} ms] >\n{r_diag.resume}")
+                continue
+            if low == "/journal_pc":
+                print("  [Journal Outils PC SHA-256]", json.dumps(pipe.executeur_pc.verifier_journal_sha256(), ensure_ascii=False))
+                continue
+            if low in ("/th117 stop", "/th117 off"):
+                ok_s = pipe.immunite.arreter_urgence() if pipe.immunite else False
+                print(f"  [Gardien TH117] ARRÊT D'URGENCE ACTIVÉ (ok={ok_s}) — toute action PC est bloquée.")
+                continue
+            if low in ("/th117 start", "/th117 on"):
+                ok_r = pipe.immunite.relancer_gardien() if pipe.immunite else False
+                print(f"  [Gardien TH117] RÉARMÉ par Christian (ok={ok_r}).")
+                continue
+            if low == "/save_doc" or low.startswith("/save_doc "):
+                if last_out is None or not (last_out["preuve"].details or {}).get("est_document"):
+                    print("  [Aucun document opérationnel récent à enregistrer]")
+                    continue
+                nom_f = user_in[9:].strip() or last_out["preuve"].details.get("nom_fichier_suggere") or "document_alix.txt"
+                r_w = pipe.executer_action_pc(
+                    {"op": "write_doc", "target": nom_f, "content": last_out["reponse"]},
+                    confirm_fn=_confirmer_humain,
+                )
+                print(f"  [Sauvegarde Document : {r_w.statut}] {r_w.resume}")
+                continue
+            if low == "/apprendre_procedure" or low.startswith("/apprendre_procedure "):
+                body = user_in[20:].strip()
+                if body:
+                    parsed = parser_commande_apprendre_procedure(body)
+                    if parsed is None:
+                        print("  [Format] /apprendre_procedure Titre :: Etape 1 | Etape 2 | Etape 3 [:: VERIF: ...] [:: INTERDIT: ...]")
+                    else:
+                        grav = mem_proc.apprendre_procedure(**parsed)
+                        print(f"  [Playbook OR gravé en 1 coup : {grav}]")
+                else:
+                    print("  [Mode guidé — Enseigner une procédure OR en 1 coup]")
+                    t_p = input("    Titre de la procédure       : ").strip()
+                    e_p = [x.strip() for x in input("    Étapes (séparées par |)     : ").split("|") if x.strip()]
+                    d_p = [x.strip() for x in input("    Mots déclencheurs (|) [opt] : ").split("|") if x.strip()]
+                    v_p = [x.strip() for x in input("    Vérifications (|) [opt]     : ").split("|") if x.strip()]
+                    m_p = [x.strip() for x in input("    Interdits M- (|) [opt]      : ").split("|") if x.strip()]
+                    grav = mem_proc.apprendre_procedure(
+                        titre=t_p, etapes=e_p, declencheurs=d_p or None, verifications=v_p or None, interdits_mneg=m_p or None
+                    )
+                    print(f"  [Playbook OR gravé en 1 coup : {grav}]")
+                continue
             if low.startswith("/enseigner "):
                 body = user_in[11:].strip()
                 sujet, ext = (body.split("::", 1) if "::" in body else ("", body))
@@ -223,12 +299,19 @@ def main() -> None:
                 )
                 print(f"  ── Bouche : {out['meta_bouche']} ──")
             print(f"\nAlix > {out['reponse']}")
+            if out["statut"] == "ACTION_PC" and not args.no_exec_pc:
+                op_spec = (out["preuve"].details or {}).get("op_pc")
+                if isinstance(op_spec, dict):
+                    res_pc = pipe.executer_action_pc(op_spec, confirm_fn=_confirmer_humain)
+                    print(f"\n[OUTIL PC · {res_pc.op} · {res_pc.statut} · {res_pc.elapsed_ms:.1f} ms · sha256={res_pc.entry_hash[:12]}]")
+                    print(res_pc.resume)
     finally:
         pipe.close()
         if laser_engine is not None:
             laser_engine.close()
         if bouche_vivante is not None:
             bouche_vivante.close()
+        mem_proc.close()
         mem_pratique.close()
         sub.close()
 

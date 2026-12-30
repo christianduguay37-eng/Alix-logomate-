@@ -90,6 +90,14 @@ def detecter_action_outil_pc(question: str) -> dict | None:
 
     if any(k in qa for k in ("processus", "service", "tourne")) and m_proc:
         return {"op": "check_proc", "key": "target", "target": m_proc.group(1)}
+    if not m_path and any(
+        k in qa for k in (
+            "diagnostic pc", "diag pc", "etat du pc", "sante du pc",
+            "combien de ram libre", "espace disque libre", "espace disque restant",
+            "top processus", "etat de la ram et du disque",
+        )
+    ):
+        return {"op": "diag_pc", "key": "target", "target": "localhost"}
     if not m_path:
         return None
     path = m_path.group(1).strip().rstrip(".,;?! ")

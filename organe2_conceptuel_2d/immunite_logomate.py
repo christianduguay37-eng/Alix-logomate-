@@ -106,8 +106,10 @@ class ImmuniteLogomate:
                     spec.loader.exec_module(mod)
                     perms = {
                         "alix_pipeline": {
-                            "read_file", "list_dir", "search_files", "check_status",
-                            "open_file", "get_info", "write_file",
+                            "read_file", "list_dir", "search_files", "find_file",
+                            "calc_sheet", "check_proc", "diag_pc", "check_status",
+                            "open_file", "get_info", "write_file", "write_doc",
+                            "run_python",
                         }
                     }
                     j = mod.Journal(journal_path) if journal_path else mod.Journal()
