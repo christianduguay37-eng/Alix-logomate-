@@ -49,6 +49,7 @@ from alix_2d_schema import FicheConcept2D, norm_ascii
 from cascade_sources_0llm import CascadeSources0LLM
 from distillateur_amont_0llm import distiller_en_alix_2d_0llm
 from immunite_logomate import ImmuniteLogomate
+from memoire_pratique_mmap import MemoirePratiqueMmap
 from mmap_conceptuel_2d import SubstratConceptuelMmap
 from moteur_raisonnement_2d import (
     ChaineRaisonnement2D,
@@ -181,6 +182,7 @@ class AlixLogomatePipeline:
         self,
         substrat_2d: SubstratConceptuelMmap,
         bouche: Any = None,
+        memoire_pratique: Optional[MemoirePratiqueMmap] = None,
         source_cherche: Optional[Callable[[str], Optional[str]]] = None,
         enable_web: bool = False,
         enable_c_core: bool = True,
@@ -195,6 +197,7 @@ class AlixLogomatePipeline:
         self.substrat_2d = substrat_2d
         self.moteur_2d = MoteurRaisonnement2D(substrat_2d)
         self.bouche = bouche
+        self.memoire_pratique = memoire_pratique
 
         # Cascade souveraine hors-ligne (Wikipédia FR Parquet + Cathédrale locale + Web optionnel)
         self._cascade_sources = CascadeSources0LLM(enable_web=enable_web)
@@ -457,6 +460,7 @@ class AlixLogomatePipeline:
             "cortex_bridge_math_logic_ast": self._bridge_math is not None,
             "traducteur_sens_18_domaines": self._ts_traduire is not None,
             "substrat_2d_mmap": True,
+            "memoire_pratique_qc_mmap": self.memoire_pratique is not None and len(self.memoire_pratique.entries) > 0,
             "c_core_10_cartouches_dll": self._c_bridge is not None,
             "arborescence_v15_lazy": self._arbo_available,
             "distillateur_amont_0llm": True,
@@ -710,8 +714,52 @@ class AlixLogomatePipeline:
             except Exception:
                 pass
 
-        # 2F. Substrat Conceptuel 2D Vivant (.mmap M+/M- local : concepts de Christian + appris 1-shot)
+        # 2E-bis. Vérifier d'abord une éventuelle RÉFUTATION M- (Règle du Feu validée en 2D, ex. "Le RAID remplace une sauvegarde ?")
         chaine_2d = self.moteur_2d.raisonner(q_norm)
+        if chaine_2d.verdict == "REFUTE":
+            f0 = chaine_2d.fiches_actives[0]
+            synth = f"Non, c'est faux ({f0.concept}) : {chaine_2d.brule_declenche}. En réalité : {f0.vertical.to_text()}."
+            faits = [f"Brûlure M- : {chaine_2d.brule_declenche}", f"Vertical CDDI : {f0.vertical.to_text()}"]
+            return PreuveAmont(
+                question_brute=raw_q,
+                question_normalisee=q_norm,
+                registre_qc=registre,
+                organe_source="Substrat_Conceptuel_2D_Mmap",
+                statut="REFUTE",
+                signe_logique=-1,
+                synthese_niveau0=synth,
+                faits_prouves=faits,
+                alertes_lucifer=alertes_in,
+                elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                details={"chaine_2d": chaine_2d},
+            )
+
+        # 2E-ter. Mémoire Pratique & Dialogue QC `.mmap` PRIORITAIRE sur les situations personnelles / code / premiers soins
+        is_def_or_comp = bool(re.match(r"^(?:c'est\s+quoi|cest\s+quoi|qu'est-ce\s+que|explique(?:-moi)?|quelle?\s+est\s+la\s+diff[ée]rence|qui\s+es-tu)\b", low_raw))
+        if self.memoire_pratique is not None and not is_def_or_comp:
+            hit_p = self.memoire_pratique.chercher(raw_q) or (
+                self.memoire_pratique.chercher(q_norm) if q_norm != raw_q else None
+            )
+            if hit_p is not None:
+                v_p = hit_p.get("verdict", "PROUVE")
+                st_p = "REFUTE" if v_p == "REFUTE" else "PROUVE"
+                sig_p = -1 if st_p == "REFUTE" else 1
+                rep_p = hit_p["reply"]
+                return PreuveAmont(
+                    question_brute=raw_q,
+                    question_normalisee=q_norm,
+                    registre_qc=registre,
+                    organe_source="Memoire_Pratique_QC_Mmap",
+                    statut=st_p,
+                    signe_logique=sig_p,
+                    synthese_niveau0=rep_p,
+                    faits_prouves=[rep_p],
+                    alertes_lucifer=alertes_in,
+                    elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                    details={"pratique": hit_p},
+                )
+
+        # 2F. Substrat Conceptuel 2D Vivant (.mmap M+/M- local : concepts de Christian + appris 1-shot)
         if chaine_2d.verdict in ("PROUVE", "REFUTE"):
             if chaine_2d.verdict == "REFUTE":
                 f0 = chaine_2d.fiches_actives[0]
@@ -813,6 +861,30 @@ class AlixLogomatePipeline:
                     )
             except Exception:
                 pass
+
+        # 2I. Repli Mémoire Pratique QC `.mmap` (si question définitionnelle non trouvée en 2D / C99)
+        if self.memoire_pratique is not None and is_def_or_comp:
+            hit_p = self.memoire_pratique.chercher(raw_q) or (
+                self.memoire_pratique.chercher(q_norm) if q_norm != raw_q else None
+            )
+            if hit_p is not None:
+                v_p = hit_p.get("verdict", "PROUVE")
+                st_p = "REFUTE" if v_p == "REFUTE" else "PROUVE"
+                sig_p = -1 if st_p == "REFUTE" else 1
+                rep_p = hit_p["reply"]
+                return PreuveAmont(
+                    question_brute=raw_q,
+                    question_normalisee=q_norm,
+                    registre_qc=registre,
+                    organe_source="Memoire_Pratique_QC_Mmap",
+                    statut=st_p,
+                    signe_logique=sig_p,
+                    synthese_niveau0=rep_p,
+                    faits_prouves=[rep_p],
+                    alertes_lucifer=alertes_in,
+                    elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                    details={"pratique": hit_p},
+                )
 
         # 3. Auto-Apprentissage 100 % 0-LLM (Wikipédia FR Parquet 769 Mo -> Cathédrale locale -> Web Ouvert)
         # Ne déclencher la distillation définitionnelle que si la question n'est pas un pur jugement rhétorique non ancré

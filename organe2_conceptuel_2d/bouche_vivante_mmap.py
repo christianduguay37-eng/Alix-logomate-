@@ -519,6 +519,19 @@ def _est_proposition_principale(txt: str) -> bool:
     return bool(_RE_VERBE_CONJUGUE.search(head))
 
 
+_NON_NOMINAL_DEBUT = frozenset({
+    "sans", "avec", "en", "à", "de", "pour", "zéro", "zero", "non", "pas", "très", "plus",
+    "moins", "toujours", "contrairement", "prête", "prêt", "pret", "prete", "capable",
+    "actif", "active", "rapide", "fiable", "vrai", "faux", "il", "elle", "ils", "elles",
+    "on", "ce", "cela", "ceci", "qui", "que", "quand", "lorsque", "si", "généralement",
+    "generalement", "souvent", "parfois", "normalement", "concrètement", "concretement",
+    "notamment", "surtout", "plutôt", "plutot", "tout", "toute", "tous", "toutes",
+    "chaque", "plusieurs", "certains", "certaines", "aucun", "aucune", "ici", "là",
+    "vérifier", "verifier", "utiliser", "éviter", "eviter", "partir", "confirmer",
+    "garder", "prendre", "faire", "mettre", "changer", "assurer", "nettoyer", "couper",
+})
+
+
 def _preparer_coeur_nominal(coeur: str, morpho: MorphologieFR) -> str:
     """Assure un article propre si le cœur commence par un nom commun nu ('mémoire de travail' -> 'une mémoire de travail')."""
     c = (coeur or "").strip()
@@ -527,10 +540,10 @@ def _preparer_coeur_nominal(coeur: str, morpho: MorphologieFR) -> str:
     if morpho.deja_determine(c):
         return c
     first = re.split(r"[\s'’/-]+", c, maxsplit=1)[0].lower()
+    if first in _NON_NOMINAL_DEBUT:
+        return c
     # Éviter les vrais infinitifs (-er/-ir/-oir/-dre/-tre/-pre/-vre), mais PAS les noms en -oire/-ure/-ère/-tre (mémoire, filtre...)
     if first.endswith(("er", "ir", "oir", "dre", "pre", "vre")) and first not in ("fichier", "clavier", "boîtier", "boitier", "serveur", "moteur", "routeur", "onduleur", "capteur"):
-        return c
-    if first in ("sans", "avec", "en", "à", "de", "pour", "zéro", "zero", "non", "pas", "très", "plus", "moins", "toujours", "contrairement", "prête", "prêt", "pret", "prete", "capable", "actif", "active", "rapide", "fiable", "vrai", "faux"):
         return c
     # Mots épicènes suivis d'un adjectif féminin ("partenaire locale" -> "une partenaire locale")
     words_c = re.findall(r"[A-Za-zÀ-ÿœæ]+", c.lower())
@@ -703,6 +716,11 @@ def extraire_plan_parole(preuve: Any, morpho: MorphologieFR) -> PlanParole:
             clauses_secondaires=sec_alerts,
             valeurs_critiques=crit,
         )
+
+    # 1C. Mémoire Pratique & Sagesse Québécoise (.mmap 0-token : dialogue, code, recadrage, premiers soins)
+    if org == "Memoire_Pratique_QC_Mmap":
+        rep_p = (preuve.faits_prouves[0] if preuve.faits_prouves else preuve.synthese_niveau0).strip()
+        return PlanParole("PRATIQUE_DIRECT", reg, sig if sig != 0 else 1, {"REPONSE_PRATIQUE": rep_p})
 
     # 2. AMBIGU (collisions LMH sa/ça, ces/c'est...)
     if st == "AMBIGU":
@@ -1399,6 +1417,23 @@ class BoucheVivanteMmap:
                 "registre": plan.registre,
                 "elapsed_bouche_ms": round((time.perf_counter() - t0) * 1000.0, 2),
                 "invariance_ok": True,
+            }
+
+        # Réponse pratique ancrée dans MemoirePratiqueMmap (déjà en voix Alix FR/QC 50/50, vérifiée signe + fluidité)
+        if plan.acte == "PRATIQUE_DIRECT":
+            cand = self.morpho.nettoyer_surface_fr(plan.slots["REPONSE_PRATIQUE"])
+            ok_s = True
+            if verifier_signe_fn is not None:
+                ok_s, _ = verifier_signe_fn(preuve, cand)
+            flu = self.score_fluidite(cand, plan.registre)
+            return cand, {
+                "niveau_bouche": "VIVANTE_MMAP_0TOKEN",
+                "tokens_bouche": 0,
+                "acte": "PRATIQUE_DIRECT",
+                "registre": plan.registre,
+                "score_fluidite": round(flu, 3),
+                "elapsed_bouche_ms": round((time.perf_counter() - t0) * 1000.0, 2),
+                "invariance_ok": ok_s,
             }
 
         # Récupérer toutes les constructions actives compatibles pour cet acte

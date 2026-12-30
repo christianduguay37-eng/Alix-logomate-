@@ -31,6 +31,7 @@ from alix_logomate_pipeline import AlixLogomatePipeline
 from alix_rwkv7_laser_engine import AlixRwkv7LaserEngine, Rwkv7LaserAdapter
 from bouche_vivante_mmap import BoucheVivanteMmap
 from distillateur_amont_0llm import distiller_en_alix_2d_0llm
+from memoire_pratique_mmap import MemoirePratiqueMmap
 from mmap_conceptuel_2d import SubstratConceptuelMmap
 from moisson_langue_machine import executer_moisson_complete
 from socle_initial_alix import initialiser_socle_alix
@@ -78,6 +79,7 @@ def main() -> None:
     ap = argparse.ArgumentParser(description="Console locale souveraine Alix-Logomate (100 % 0-Token Amont -> Bouche Vivante .mmap)")
     ap.add_argument("--store", type=str, default=str(_HERE / "memoire"))
     ap.add_argument("--store-parole", type=str, default=str(_HERE / "memoire_parole"))
+    ap.add_argument("--store-pratique", type=str, default=str(_HERE / "memoire_pratique"))
     ap.add_argument("--bouche", type=str, default="vivante", choices=["vivante", "zero", "rwkv7"], help="Bouche aval : vivante (0-token .mmap, défaut), zero (brut), ou rwkv7 (hérité)")
     ap.add_argument("--laser", type=str, default=_pick_default_laser())
     ap.add_argument("--vocab", type=str, default=_pick_default_vocab())
@@ -87,9 +89,11 @@ def main() -> None:
     ap.add_argument("--web", action="store_true", help="Active l'apprentissage 0-LLM via Wikipedia FR sur ABSTENTION")
     args = ap.parse_args()
 
-    sub = SubstratConceptuelMmap(pathlib.Path(args.store), dim=256, max_slots=8192)
+    sub = SubstratConceptuelMmap(pathlib.Path(args.store), dim=256, max_slots=16384)
     if len(sub.fiches_by_id) == 0:
         initialiser_socle_alix(sub)
+
+    mem_pratique = MemoirePratiqueMmap(pathlib.Path(args.store_pratique), dim=256, max_slots=16384)
 
     laser_engine: AlixRwkv7LaserEngine | None = None
     bouche_vivante: BoucheVivanteMmap | None = None
@@ -118,6 +122,7 @@ def main() -> None:
     pipe = AlixLogomatePipeline(
         substrat_2d=sub,
         bouche=bouche_adapter,
+        memoire_pratique=mem_pratique,
         enable_web=args.web,
     )
 
@@ -209,6 +214,7 @@ def main() -> None:
             laser_engine.close()
         if bouche_vivante is not None:
             bouche_vivante.close()
+        mem_pratique.close()
         sub.close()
 
 

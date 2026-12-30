@@ -21,6 +21,7 @@ import re
 import sqlite3
 import sys
 import time
+import zlib
 from typing import Callable
 
 import numpy as np
@@ -95,22 +96,39 @@ class MorphoLexicalEncoder256:
             v[0] = 1.0
             return v
         vec = np.zeros(self.dim, dtype=np.float32)
-        # 1. Mots significatifs (poids fort)
+        # 1. Mots significatifs (poids fort — CRC32 100 % déterministe entre redémarrages !)
         for tok in extract_content_tokens(asc):
-            b = (hash(("W", tok)) & 0x7FFFFFFF) % self._n_buckets
+            b = zlib.crc32(f"W:{tok}".encode("utf-8")) % self._n_buckets
             vec += 2.0 * self._proj[b]
             # 2. Trigrammes & quadrigrammes de caractères (tolérance fautes de frappe !)
             padded = f"^{tok}$"
             for n in (3, 4):
                 for i in range(max(0, len(padded) - n + 1)):
                     ng = padded[i : i + n]
-                    bn = (hash(("G", ng)) & 0x7FFFFFFF) % self._n_buckets
+                    bn = zlib.crc32(f"G:{ng}".encode("utf-8")) % self._n_buckets
                     vec += 0.35 * self._proj[bn]
         norm = float(np.linalg.norm(vec))
         if norm < 1e-8:
             vec[0] = 1.0
             return vec
         return (vec / norm).astype(np.float32)
+
+
+_GENERIC_FILLER_CL = frozenset({
+    "concept", "mecanisme", "contexte", "fonction", "systeme", "approche", "action",
+    "element", "modele", "partie", "forme", "type", "niveau", "processus", "etat",
+    "temps", "donnee", "donnees", "valeur", "objet", "structure", "methode", "principe",
+    "effet", "cause", "resultat", "probleme", "solution", "base", "point", "ligne",
+    "code", "algorithme", "processeur", "science", "theorie", "physique", "matiere",
+    "energie", "force", "corps", "monde", "vie", "homme", "femme", "place", "cours",
+    "bien", "zero", "mal", "bon", "vrai", "faux", "grand", "petit", "haut", "bas",
+})
+
+
+def _whole_term_in(term: str, text_ascii: str) -> bool:
+    if not term:
+        return False
+    return bool(re.search(rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])", text_ascii))
 
 
 class SubstratConceptuelMmap:
@@ -527,15 +545,22 @@ class SubstratConceptuelMmap:
         question: str,
         echelle_hint: str | None = None,
         top_k: int = 3,
-        seuil: float = 0.72,
+        seuil: float = 0.85,
     ) -> list[dict]:
-        """Sonde 2D rapide (Échelle × Champ Lexical × Vecteur .mmap × Force B) sur TOUTES les fiches."""
+        """Sonde 2D invariante à l'échelle (10 -> 100 000+ fiches) : ancrage concept strict + anti-faux-positifs."""
         cnt = self.mem_pos.count
         if cnt == 0:
             return []
 
         qa = norm_ascii(question)
         q_toks = extract_content_tokens(question)
+        # Détecter d'éventuels codes/identifiants inconnus (ex. "zorblax-999", "krazul-77", "glorgon-42")
+        weird_ids = [
+            w for w in re.findall(r"[a-z0-9_-]{4,}", qa)
+            if any(c.isdigit() for c in w) and any(c.isalpha() for c in w)
+            and w not in {"nvme", "http2", "utf8", "utf-8", "x86", "l1", "l2", "l3", "c99", "2d", "3d", "v4", "v5", "v17", "2f", "mp4", "h2o", "co2"}
+        ]
+
         q_vec = self._encode(f"{echelle_hint or ''} {question}")
         v_sims = self.mem_pos.keys[:cnt] @ q_vec
         strengths = self.mem_pos.strengths[:cnt]
@@ -546,35 +571,65 @@ class SubstratConceptuelMmap:
                 continue
             f = self.fiches_by_id[fid]
             lc = self._lex_cache[fid]
+            c_norm = norm_ascii(f.concept)
+            c_toks = extract_content_tokens(f.concept)
 
-            # 1. Accroche Champ Lexical exacte (expressions multi-mots prioritaires)
-            phrase_hits = 0.0
-            matched_terms: list[str] = []
-            for term in lc["cl_norm"]:
-                if len(term) <= 4:
-                    if re.search(rf"\b{re.escape(term)}\b", qa):
-                        phrase_hits += 1.05
-                        matched_terms.append(term)
-                elif term in qa:
-                    phrase_hits += 1.35 if " " in term else 0.95
-                    matched_terms.append(term)
-
-            # 2. Recouvrement lexical + vertical/horizontal
-            cl_ov = len(q_toks & lc["cl_tokens"])
-            body_ov = len(q_toks & lc["body_tokens"])
-            lex_score = min(2.0, phrase_hits) + 0.40 * min(3, cl_ov) + 0.14 * min(4, body_ov)
-
-            # 3. Résonance vectorielle morpho-lexicale (rattrape les fautes de frappe québécoises sans faux positif !)
-            v_sim = max(0.0, float(v_sims[slot_idx]))
-            if lex_score < 0.25 and v_sim < 0.58:
+            # GARDE #1 (Anti-Hallucination sur identifiants inconnus) :
+            # Si la question porte sur un nom de code comme "krazul-77" absent de la fiche, interdiction de capturer !
+            if weird_ids and not any(wid in c_norm or any(wid in t for t in lc["cl_norm"]) for wid in weird_ids):
                 continue
 
-            # 4. Filtre / Zoom d'Échelle (tranche nettement les homonymes comme "mémoire" !)
+            # 1. Ancrage DIRECT sur le nom du concept (condition reine à grande échelle !)
+            # Un titre générique mono-mot ("bien", "zero", "fonction") ne matche QUE si la question est définitionnelle ("c'est quoi ...").
+            is_def_q = bool(re.match(r"^(?:c'est quoi|cest quoi|qu'est-ce que|explique|definition|difference)\b", qa))
+            if c_norm in _GENERIC_FILLER_CL and not is_def_q:
+                continue
+            concept_exact = _whole_term_in(c_norm, qa) if len(c_norm) >= 2 else False
+            c_toks_spec = c_toks - _GENERIC_FILLER_CL
+            c_tok_hits = len(q_toks & c_toks)
+            c_spec_hits = len(q_toks & c_toks_spec)
+            concept_ratio = c_tok_hits / float(max(1, len(c_toks)))
+
+            # 2. Accroche Champ Lexical (frontières de mots STRICTES, jamais de sous-chaîne accidentelle !)
+            phrase_hits = 0.0
+            matched_terms: list[str] = []
+            spec_cl_hits = 0
+            for term in lc["cl_norm"]:
+                if len(term) < 2:
+                    continue
+                if _whole_term_in(term, qa):
+                    is_gen = term in _GENERIC_FILLER_CL
+                    if is_gen and not concept_exact:
+                        continue  # Un mot générique seul ("algorithme", "code") ne suffit PAS à capturer une autre fiche !
+                    phrase_hits += 1.45 if " " in term else (1.15 if term == c_norm else 0.90)
+                    matched_terms.append(term)
+                    if not is_gen:
+                        spec_cl_hits += 1
+
+            # GARDE #2 (Invariance d'échelle 1 000+ fiches) :
+            # Exiger soit le titre exact du concept, soit >= 60% des mots du titre (avec >= 1 mot spécifique),
+            # soit (pour les fiches socle validées par le réel) un match spécifique du champ lexical !
+            v_sim = max(0.0, float(v_sims[slot_idx]))
+            anchored = (
+                concept_exact
+                or (len(c_toks) >= 2 and concept_ratio >= 0.60 and c_spec_hits >= 1)
+                or (f.validations_reelles >= 1 and spec_cl_hits >= 1 and (phrase_hits >= 0.90 or v_sim >= 0.42))
+                or (spec_cl_hits >= 2 and v_sim >= 0.50)
+            )
+            if not anchored:
+                continue
+
+            # 3. Score composite calibré
+            cl_ov = len((q_toks - _GENERIC_FILLER_CL) & (lc["cl_tokens"] - _GENERIC_FILLER_CL))
+            body_ov = len((q_toks - _GENERIC_FILLER_CL) & (lc["body_tokens"] - _GENERIC_FILLER_CL))
+            lex_score = (1.60 if concept_exact else 0.0) + min(1.8, phrase_hits) + 0.35 * min(3, cl_ov) + 0.08 * min(4, body_ov)
+
+            # 4. Bonus / Filtre d'Échelle (lève les homonymes sans jamais inventer un match tout seul !)
             scale_bonus = 0.0
             if echelle_hint is not None:
-                scale_bonus = +0.45 if f.echelle == echelle_hint else -0.65
+                scale_bonus = +0.25 if f.echelle == echelle_hint else -0.45
 
-            b_factor = min(1.35, max(0.85, float(strengths[slot_idx]) / 1.2))
+            b_factor = min(1.30, max(0.90, float(strengths[slot_idx]) / 1.2))
             vec_bonus = 0.65 * v_sim * b_factor
             tot = lex_score + scale_bonus + vec_bonus
             if tot >= seuil:
