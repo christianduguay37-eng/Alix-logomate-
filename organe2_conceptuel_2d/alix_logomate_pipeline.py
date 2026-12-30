@@ -91,7 +91,14 @@ def _toks(s: str) -> set:
 
 
 def _extrait_pertinent(extrait: str, sujet: str) -> bool:
-    """Un extrait n'est gravé que s'il partage au moins un terme significatif (ou racine 5 car.) avec le sujet."""
+    """Un extrait n'est gravé que s'il ancre TOUTE entité codée (ex. Zorblax-999) ET partage un terme significatif."""
+    ext_n = norm_ascii(extrait)
+    suj_n = norm_ascii(sujet)
+    # Garde anti-hallucination : toute entité codée (lettres + chiffres, ex. zorblax-999, krazul-77) DOIT figurer dans l'extrait !
+    coded_entities = re.findall(r"\b[a-z]{3,}[-_]?\d+\b", suj_n)
+    for ent in coded_entities:
+        if ent not in ext_n:
+            return False
     ts, te = _toks(sujet), _toks(extrait)
     if not ts:
         return False
