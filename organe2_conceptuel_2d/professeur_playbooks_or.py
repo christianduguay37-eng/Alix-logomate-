@@ -584,11 +584,16 @@ CATALOGUE_PLAYBOOKS_OR: List[ProcedureOperationnelle] = [
 ]
 
 
+from professeur_playbooks_or_vague2 import PLAYBOOKS_OR_VAGUE2
+
+CATALOGUE_PLAYBOOKS_OR.extend(PLAYBOOKS_OR_VAGUE2)
+
+
 def forger_et_sceller_playbooks_or(
     mem_proc: MemoireProceduraleMmap,
     out_dir: pathlib.Path = PLAYBOOKS_OR_DIR,
 ) -> Dict[str, Any]:
-    """Grave les 20 Playbooks OR et exporte les 6 cartouches `.jsonl` scellées SHA-256."""
+    """Grave les 40 Playbooks OR et exporte les 10 cartouches `.jsonl` scellées SHA-256."""
     cartouches_noms: List[str] = []
     for proc in CATALOGUE_PLAYBOOKS_OR:
         mem_proc.graver_1shot(proc, force_or=True)

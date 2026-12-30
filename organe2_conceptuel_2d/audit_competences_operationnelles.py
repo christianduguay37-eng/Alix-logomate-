@@ -52,7 +52,7 @@ def main() -> None:
     store_proc = _HERE / "memoire_procedurale"
     mem_proc = MemoireProceduraleMmap(store_proc)
     res_forge = forger_et_sceller_playbooks_or(mem_proc)
-    assert res_forge["nb_cartouches"] == 6 and res_forge["total_procedures"] == 20, res_forge
+    assert res_forge["nb_cartouches"] >= 6 and res_forge["total_procedures"] >= 20, res_forge
     print(f"✅ Playbooks OR scellés : {res_forge['nb_cartouches']} cartouches · {res_forge['total_procedures']} procédures")
 
     sub = SubstratConceptuelMmap(STORE_CONCEPTS, dim=256, slots_per_shard=4096)

@@ -48,6 +48,7 @@ if str(_HERE) not in sys.path:
 from alix_2d_schema import FicheConcept2D, norm_ascii
 from cascade_sources_0llm import CascadeSources0LLM
 from competences_operationnelles import executer_competence_operationnelle
+from cycle_circadien_sommeil_0token import CycleSommeilLogomate
 from distillateur_amont_0llm import distiller_en_alix_2d_0llm
 from etat_interne_veralume import EtatInterneVeralume, detecter_signal_humain
 from executeur_outils_pc import ExecuteurOutilsPC, ResultatOutilPC
@@ -56,6 +57,8 @@ from memoire_pratique_mmap import MemoirePratiqueMmap
 from memoire_procedurale_mmap import MemoireProceduraleMmap
 from meta_apprenant_0token import MetaApprenant0Token
 from mmap_conceptuel_2d import SubstratConceptuelMmap
+from moteur_agentif_th117 import MoteurAgentifTH117
+from moteur_graphe_multihop_0token import MoteurGrapheMultiHop
 from moteur_raisonnement_2d import (
     ChaineRaisonnement2D,
     MoteurRaisonnement2D,
@@ -269,6 +272,15 @@ class AlixLogomatePipeline:
         self.immunite = ImmuniteLogomate() if enable_immunite else None
         # Niveau 1 Opérationnel : Exécuteur d'outils PC local verrouillé par TH117 + journal SHA-256
         self.executeur_pc = executeur_pc if executeur_pc is not None else ExecuteurOutilsPC(immunite=self.immunite)
+        # Piliers de Préparation à Grande Échelle (100 % 0-Token) : Sommeil Circadien + Multi-Sauts 2D + Agentif TH117
+        self.cycle_sommeil = CycleSommeilLogomate(
+            substrat_2d,
+            etat_interne=self.etat_interne,
+            meta_apprenant=self.meta_apprenant,
+            immunite=self.immunite,
+        )
+        self.moteur_multihop = MoteurGrapheMultiHop(substrat_2d)
+        self.moteur_agentif = MoteurAgentifTH117(self.executeur_pc)
 
         # Handles des organes Amont 0-token
         self._lmh_normalize = None
@@ -505,6 +517,9 @@ class AlixLogomatePipeline:
             "etat_interne_veralume_cpc_v13": self.etat_interne is not None,
             "sculpteur_salle_3d_threejs": self.sculpteur_salle is not None,
             "presence_dialogue_multitour_0token": True,
+            "cycle_circadien_sommeil_0token": True,
+            "moteur_graphe_multihop_0token": True,
+            "moteur_agentif_multietapes_th117": True,
             "memoire_procedurale_playbooks_mmap": self.memoire_procedurale is not None and self.memoire_procedurale.stats()["total_procedures"] > 0,
             "c_core_10_cartouches_dll": self._c_bridge is not None,
             "arborescence_v15_lazy": self._arbo_available,
@@ -614,6 +629,34 @@ class AlixLogomatePipeline:
                         alertes_lucifer=alertes_in,
                         elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
                     )
+
+        # 1D-bis. Pilier 3 (Bloc A) — Missions Agentives Multi-Étapes locales sous Gardien TH117 (CSV, Code AST, Plan Projet, Santé)
+        res_ag = self.moteur_agentif.executer_demande(
+            raw_q,
+            substrat_2d=self.substrat_2d,
+            memoire_procedurale=self.memoire_procedurale,
+            etat_interne=self.etat_interne,
+        )
+        if res_ag is not None:
+            st_ag = "REFUTE" if res_ag.statut == "BLOQUE_TH117" else "PROUVE"
+            return PreuveAmont(
+                question_brute=raw_q,
+                question_normalisee=q_norm,
+                registre_qc=registre,
+                organe_source=f"Moteur_Agentif_TH117/{res_ag.mission}",
+                statut=st_ag,
+                signe_logique=-1 if st_ag == "REFUTE" else 1,
+                synthese_niveau0=res_ag.synthese,
+                faits_prouves=[f"Mission {res_ag.mission} ({len(res_ag.etapes)} étapes)"],
+                alertes_lucifer=alertes_in,
+                elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                details={
+                    "operationnel_verbatim": True,
+                    "mission_agentive": res_ag.mission,
+                    "nb_etapes": len(res_ag.etapes),
+                    "agent_details": res_ag.details,
+                },
+            )
 
         # 1D. Détection d'action PC (<OP_JSON>, 0 token) VERROUILLÉE PAR GARDIEN TH117 (Lean 4)
         op_pc = detecter_action_outil_pc(q_norm) or detecter_action_outil_pc(raw_q)
@@ -783,6 +826,46 @@ class AlixLogomatePipeline:
                 alertes_lucifer=alertes_in,
                 elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
                 details={"operationnel_verbatim": True, "presence_type": res_pres["type"]},
+            )
+
+        # 1J. Pilier 1 (Cycle de Sommeil) & Pilier 2 (Raisonnement Multi-Sauts / Arbitrage / Challenge Popper)
+        if re.match(r"^(?:lance(?:r)?\s+(?:un\s+)?cycle\s+de\s+sommeil|consolide(?:r)?\s+(?:ta|la)\s+m[ée]moire|fais\s+ton\s+sommeil)(?:\s+alix)?[\s!.?]*$", raw_q, re.I):
+            rep_s = self.cycle_sommeil.executer_cycle_sommeil(simulation=False)
+            msg_s = (
+                f"🌙 Cycle de sommeil circadien terminé ({rep_s['statut']} en {rep_s['elapsed_ms']} ms · 0 token) : "
+                f"OR intactes={rep_s['integrite_apres']['fiches_or']}, "
+                f"doublons fusionnés={rep_s['assainissement']['doublons_seuil_fusionnes']}, "
+                f"+{rep_s['ponts_emergents']['ponts_emergents_tisses']} ponts 2D tissés, "
+                f"conflits M- isolés={rep_s['assainissement']['conflits_mneg_or_detectes']}."
+            )
+            return PreuveAmont(
+                question_brute=raw_q,
+                question_normalisee=q_norm,
+                registre_qc=registre,
+                organe_source="Cycle_Sommeil_Circadien/CONSOLIDATION",
+                statut="PROUVE",
+                signe_logique=1,
+                synthese_niveau0=msg_s,
+                faits_prouves=[msg_s],
+                alertes_lucifer=alertes_in,
+                elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                details={"operationnel_verbatim": True, "sommeil": rep_s},
+            )
+
+        res_mh = self.moteur_multihop.executer_demande(raw_q)
+        if res_mh is not None:
+            return PreuveAmont(
+                question_brute=raw_q,
+                question_normalisee=q_norm,
+                registre_qc=registre,
+                organe_source=f"Moteur_MultiHop/{res_mh['mode']}",
+                statut="PROUVE",
+                signe_logique=1,
+                synthese_niveau0=res_mh["synthese"],
+                faits_prouves=res_mh.get("concepts") or [],
+                alertes_lucifer=alertes_in,
+                elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                details={"operationnel_verbatim": True, "multihop": res_mh},
             )
 
         # 2A. Bus Unifié Total (22 Solveurs Kernel sur préfixes explicites `stoich:`, `smt:`, `lmh:`...)

@@ -717,8 +717,8 @@ def extraire_plan_parole(preuve: Any, morpho: MorphologieFR) -> PlanParole:
             valeurs_critiques=crit,
         )
 
-    # 1C. Sorties opérationnelles exactes (Calculateurs, Documents QC, Playbooks, Scénarios, Humour, Salle 3D, Présence & Suivi)
-    if det.get("operationnel_verbatim") or org.startswith(("Competence_Operationnelle/", "Memoire_Procedurale_Mmap/", "Moteur_Scenarios/", "Humour_Vivant/", "Sculpteur_Salle_3D/", "Presence_Dialogue/", "Memoire_Travail/")):
+    # 1C. Sorties opérationnelles exactes (Calculateurs, Docs, Playbooks, Scénarios, Humour, Salle 3D, Présence, Multi-Sauts, Agentif, Sommeil)
+    if det.get("operationnel_verbatim") or org.startswith(("Competence_Operationnelle/", "Memoire_Procedurale_Mmap/", "Moteur_Scenarios/", "Humour_Vivant/", "Sculpteur_Salle_3D/", "Presence_Dialogue/", "Memoire_Travail/", "Moteur_MultiHop/", "Moteur_Agentif_TH117/", "Cycle_Sommeil_Circadien/")):
         return PlanParole(
             "OPERATIONNEL_DIRECT",
             reg,
@@ -1560,3 +1560,33 @@ class BoucheVivanteMmap:
         }
         self.last_trace = meta
         return best_txt, meta
+
+    def synthetiser_multi_fiches(
+        self,
+        fiches: Sequence[Any],
+        lien_central: str = "",
+        registre: str = "R2",
+    ) -> str:
+        """Pilier 4 — Tisse 2 à 4 fiches conceptuelles 2D en un paragraphe fluide FR/QC 50/50 (0 token)."""
+        valides = [f for f in fiches if f is not None and getattr(f, "concept", None)][:4]
+        if not valides:
+            return ""
+        amorce = {
+            "R1": "Si on met les morceaux ensemble : ",
+            "R2": "En reliant ces notions entre elles : ",
+            "R3": "Synthèse transversale : ",
+            "R4": "Pour voir comment tout ça se tient : ",
+        }.get(registre.upper(), "En reliant ces notions entre elles : ")
+        phrases: List[str] = []
+        connecteurs = ["D'abord,", "Ensuite,", "De son côté,", "Enfin,"]
+        for idx, f in enumerate(valides):
+            suj = self.morpho.art_def(re.sub(r"\s*\([^)]*\)", "", f.concept).strip() or f.concept)
+            coeur = (f.vertical.dimensions[0] if getattr(f.vertical, "dimensions", None) else f.vertical.to_text()).strip().rstrip(".")
+            if idx == 0:
+                phrases.append(f"{amorce}{suj}, c'est {_low_first(coeur)}.")
+            else:
+                conn = connecteurs[min(idx, len(connecteurs) - 1)]
+                phrases.append(f"{conn} {suj} touche à {_low_first(coeur)}.")
+        if lien_central:
+            phrases.append(f"Le fil conducteur entre eux : {_low_first(lien_central.rstrip('.'))}.")
+        return self.morpho.nettoyer_surface_fr(" ".join(phrases))

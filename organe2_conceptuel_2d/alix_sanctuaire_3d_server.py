@@ -87,8 +87,9 @@ class AlixSanctuaireRuntime:
 
         self.mem_pratique = MemoirePratiqueMmap(root / "memoire_pratique", dim=256, max_slots=16384)
         self.mem_proc = MemoireProceduraleMmap(root / "memoire_procedurale", dim=256, max_slots=4096)
-        if self.mem_proc.stats()["total_procedures"] == 0:
-            if list(PLAYBOOKS_OR_DIR.glob("*.jsonl")):
+        nb_pb_disque = len(list(PLAYBOOKS_OR_DIR.glob("*.jsonl")))
+        if self.mem_proc.stats()["total_procedures"] == 0 or (nb_pb_disque >= 10 and self.mem_proc.stats()["total_procedures"] < 40):
+            if nb_pb_disque > 0:
                 self.mem_proc.importer_cartouches_dossier(PLAYBOOKS_OR_DIR)
             else:
                 forger_et_sceller_playbooks_or(self.mem_proc)

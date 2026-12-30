@@ -142,13 +142,15 @@ _NON_PROC_RE = re.compile(
 
 _PROC_EXPLICIT_RE = re.compile(
     r"\b(procedure|playbook|checklist|marche\s+a\s+suivre|etapes?\s+pour|protocole|"
-    r"comment\s+(?:faire|reagir|gerer|depanner|degeler|recuperer|sauvegarder|contester|changer|sortir|travailler|mettre|brancher|nettoyer|reparer|verifier)|"
+    r"comment\s+(?:faire|reagir|gerer|depanner|degeler|recuperer|sauvegarder|contester|changer|sortir|travailler|mettre|brancher|nettoyer|reparer|verifier|"
+    r"activer|acheter|preparer|retirer|migrer|publier|negocier|reecrire|cadrer|batir|isoler|enlever|rembourser|corriger|installer|presenter|bloquer)|"
     r"que\s+faire|quoi\s+faire|plan\s+d'urgence|en\s+cas\s+de|"
-    r"degat\s+d'eau|inondation\s+sous-sol|tuyau\s+gele|panne\s+(?:electrique|de\s+courant)|"
+    r"degat\s+d'eau|inondation\s+sous-sol|tuyau\s+gele|panne\s+(?:electrique|de\s+courant|wifi)|"
     r"char\s+(?:ne\s+)?part\s+pas|auto\s+(?:ne\s+)?demarre\s+pas|voiture\s+(?:ne\s+)?demarre\s+pas|survolter|booster|"
     r"pneu\s+creve|enlise|disque\s+(?:c\s+)?plein|pc\s+est\s+lent|ordinateur\s+lent|"
     r"odeur\s+de\s+gaz|monoxyde|detecteur\s+co|symptomes?\s+avc|coupure\s+profonde|hemorragie|"
-    r"hameconnage|phishing|mot\s+de\s+passe\s+compromis|fraude\s+bancaire|"
+    r"hameconnage|phishing|mot\s+de\s+passe\s+compromis|fraude\s+bancaire|compte\s+pirate|gel\s+de\s+credit|rdprm|"
+    r"trousse\s+72|page\s+blanche|moisissure|hivernisation|"
     r"consignation\s+electrique|git\s+reflog|conflit\s+git|bug\s+python|debugger)\b",
     re.I,
 )

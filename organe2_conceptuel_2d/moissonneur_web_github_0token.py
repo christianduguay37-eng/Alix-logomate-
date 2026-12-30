@@ -45,6 +45,7 @@ if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
 from alix_2d_schema import AxeVerticalCDDI, FicheConcept2D, LienHorizontal, norm_ascii
+from cycle_circadien_sommeil_0token import CycleSommeilLogomate
 from distillateur_amont_0llm import distiller_en_alix_2d_0llm
 from mmap_conceptuel_2d import SubstratConceptuelMmap
 
@@ -435,10 +436,12 @@ def main() -> int:
     ap.add_argument("--github", type=int, default=80, help="Nombre cible de grands dépôts GitHub open-source à distiller")
     ap.add_argument("--niveau5", action="store_true", help="Étendre automatiquement vers les ~50 000 articles Vitaux Niveau 5")
     ap.add_argument("--infini", action="store_true", help="Tourne par vagues successives jusqu'à Ctrl+C (reprise auto)")
+    ap.add_argument("--no-sommeil", action="store_true", help="Désactive le cycle de sommeil circadien automatique après chaque vague")
     args = ap.parse_args()
 
     sub = SubstratConceptuelMmap(pathlib.Path(args.store), dim=256, slots_per_shard=4096)
     moiss = MoissonneurWebGitHub(sub)
+    sommeil = CycleSommeilLogomate(sub)
 
     try:
         vague = 0
@@ -473,6 +476,15 @@ def main() -> int:
                 f"SEUIL={st_ap['par_tier'].get('SEUIL', 0)})"
             )
             print("=" * 98)
+
+            if not args.no_sommeil and (r_wp["graves"] > 0 or r_gh["graves"] > 0):
+                rep_som = sommeil.executer_cycle_sommeil(simulation=False)
+                print(
+                    f"🌙 Sommeil circadien auto ({rep_som['statut']} · {rep_som['elapsed_ms']} ms) : "
+                    f"doublons={rep_som['assainissement']['doublons_seuil_fusionnes']} | "
+                    f"+{rep_som['ponts_emergents']['ponts_emergents_tisses']} ponts 2D | "
+                    f"OR intact={rep_som['or_intact']}"
+                )
 
             if not args.infini or (r_wp["graves"] == 0 and r_gh["graves"] == 0):
                 break
