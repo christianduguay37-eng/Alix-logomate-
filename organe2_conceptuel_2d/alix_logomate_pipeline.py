@@ -572,6 +572,27 @@ class AlixLogomatePipeline:
 
         low_raw = raw_q.lower()
 
+        # 1A-bis. Cortex de Compréhension de Lecture & Analyse du Discours V2 (0 token · OR 63/64)
+        # Avant LMH_Normaliseur_QC pour ne jamais bloquer un passage narratif sur "sa"/"plus" ou "si..."
+        res_disc = self.analyseur_discours.executer(raw_q)
+        if res_disc is not None:
+            st_d = "REFUTE" if "REFUTE" in str(res_disc.get("mode", "")) or "CONTRADICTION" in str(res_disc.get("mode", "")) else (
+                "ABSTENTION" if "NON_MENTIONNE" in str(res_disc.get("mode", "")) else "PROUVE"
+            )
+            return PreuveAmont(
+                question_brute=raw_q,
+                question_normalisee=raw_q,
+                registre_qc="R2_BANC_DE_BOIS",
+                organe_source=f"Analyseur_Discours_0Token/{res_disc['mode']}",
+                statut=st_d,
+                signe_logique=-1 if st_d == "REFUTE" else (0 if st_d == "ABSTENTION" else 1),
+                synthese_niveau0=res_disc["synthese"],
+                faits_prouves=res_disc.get("faits") or [],
+                alertes_lucifer=alertes_in,
+                elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                details={"operationnel_verbatim": True, "discours_data": res_disc.get("data") or {}},
+            )
+
         # 1A. Préfixes directs Bus / KSIL (`eco:`, `lean:`, `github:`, `def `, `smt:`, `stoich:`, `lmh:`...)
         # Court-circuite la normalisation QC qui altérerait le code ou les symboles formels !
         is_direct_formal_cmd = low_raw.startswith(_BUS_PREFIXES) or low_raw.startswith(_KSIL_PREFIXES) or (
@@ -833,26 +854,6 @@ class AlixLogomatePipeline:
                 alertes_lucifer=alertes_in,
                 elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
                 details={"operationnel_verbatim": True, "exploration_data": res_expl.get("data") or {}},
-            )
-
-        # 1G-quater. Compréhension de Lecture & Analyse du Discours (0 token · OR 63 · FR/EN)
-        res_disc = self.analyseur_discours.executer(raw_q)
-        if res_disc is not None:
-            st_d = "REFUTE" if "REFUTE" in str(res_disc.get("mode", "")) or "CONTRADICTION" in str(res_disc.get("mode", "")) else (
-                "ABSTENTION" if "NON_MENTIONNE" in str(res_disc.get("mode", "")) else "PROUVE"
-            )
-            return PreuveAmont(
-                question_brute=raw_q,
-                question_normalisee=q_norm,
-                registre_qc=registre,
-                organe_source=f"Analyseur_Discours_0Token/{res_disc['mode']}",
-                statut=st_d,
-                signe_logique=-1 if st_d == "REFUTE" else (0 if st_d == "ABSTENTION" else 1),
-                synthese_niveau0=res_disc["synthese"],
-                faits_prouves=res_disc.get("faits") or [],
-                alertes_lucifer=alertes_in,
-                elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
-                details={"operationnel_verbatim": True, "discours_data": res_disc.get("data") or {}},
             )
 
         # 1H. Sculpteur 3D Three.js de la Salle d'Alix (0 token · Code Three.js réel validé par sandbox TH117)

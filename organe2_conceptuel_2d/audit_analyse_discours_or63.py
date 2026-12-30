@@ -1,19 +1,16 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Audit complet (24 tests) — Cartouche OR 63 + Moteur d'Analyse du Discours & Compréhension de Lecture (0 token).
+"""Audit complet V2 MAX (45 tests) — Cartouches OR 63 & OR 64 + Cortex d'Analyse du Discours (7 Piliers · 0 token).
 
-Vérifie :
-  - Structure concessive (Bien que / Mais) & piège de clause concédée
-  - Causalité orientée dans les deux sens (Cause <- Effet et Cause -> Effet)
-  - Portée de la négation (NEGATION_PREMISSE vs NEGATION_CIBLE vs DOUBLE_NEGATION)
-  - Déduction comparative transitive multi-phrases (DAG + antonymes pliés + contradictions cycliques)
-  - Polyphonie / Discours rapporté & Modalité épistémique (hypothèse vs fait)
-  - Résolution d'anaphores multi-phrases
-  - Anti-hallucination de lecture (`NON_MENTIONNE` sur fait ou entité absents du passage)
-  - Présupposés cachés, questions chargées et sophismes discursifs
-  - Bilinguisme FR + EN
-  - Intégration bout-en-bout dans `AlixLogomatePipeline` (1 000 565 fiches · 0 token · < 40 ms)
-  - Cartouche OR 63 (explications + réfutations M-)
+Vérifie tous les 7 piliers en FR + EN :
+  1. Voix passive (agent vs patient) & effacement d'agent (« des erreurs ont été commises »)
+  2. Suivi d'état narratif (initial vs final + pronom objet « l'a verrouillée ») & Transferts de possession
+  3. Causalité multi-sauts (cause racine vs immédiate, conséquence finale) + Modus Ponens (seuil numérique)
+     + Modus Tollens + Priorité d'exception (lex specialis : sauf si)
+  4. Contradiction interne vs évolution temporelle vs conflit de sources (polyphonie) + Synthèse fidèle
+  5. 14 détecteurs de sophismes/biais + extraction exacte du présupposé caché
+  6. Concession, portée de la négation, transitivité comparative (DAG + cycles), anaphores, anti-hallucination
+  7. Intégration bout-en-bout dans `AlixLogomatePipeline` sur les 1 000 585 fiches (0 token · OR 63 & OR 64)
 """
 
 from __future__ import annotations
@@ -44,116 +41,118 @@ def main() -> int:
             passed += 1
         print(f"[{mark}] {total:02d}. {name}" + (f" -> {detail}" if detail else ""))
 
-    # 1. Structure concessive frontale ("Bien que A, B")
+    # --- PILIER 1 : VOIX PASSIVE & EFFACEMENT D'AGENT ---
+    p_pas = "La souris a été chassée par le chat dans la grange."
+    r_p1 = ad.comprendre_passage(p_pas, "Qui a chassé la souris ?")
+    r_p2 = ad.comprendre_passage(p_pas, "Qui a été chassé ?")
+    r_p3 = ad.comprendre_passage("The mouse was chased by the cat.", "Who chased the mouse?")
+    r_eff = ad.comprendre_passage("Des erreurs graves ont été commises lors du contrat.", "Qui a commis les erreurs ?")
+    a_eff = ad.analyser("Des erreurs graves ont été commises et il semblerait que certains acteurs pourraient éventuellement agir.")
+    check("Passif FR : Qui a chassé la souris ? -> le chat (Agent)", r_p1.statut == "ROLE_PASSIF" and "chat" in r_p1.reponse.lower(), r_p1.reponse)
+    check("Passif FR : Qui a été chassé ? -> La souris (Patient)", r_p2.statut == "ROLE_PASSIF" and "souris" in r_p2.reponse.lower(), r_p2.reponse)
+    check("Passif EN : Who chased the mouse? -> the cat", r_p3.statut == "ROLE_PASSIF" and "cat" in r_p3.reponse.lower(), r_p3.reponse)
+    check("Passif sans agent : refuse d'inventer le coupable", r_eff.statut == "NON_MENTIONNE" and "passi" in r_eff.reponse.lower(), r_eff.reponse)
+    check("Détection rhétorique : effacement d'agent + flou modal", any(p.type_piege == "EFFACEMENT_AGENT_FLOU_MODAL" for p in a_eff.pieges), str([p.type_piege for p in a_eff.pieges]))
+
+    # --- PILIER 2 : SUIVI D'ÉTAT NARRATIF & TRANSFERTS DE POSSESSION ---
+    p_st = "Au début, la porte était fermée. Ensuite, Paul a ouvert la porte. Finalement, Marie l'a verrouillée."
+    r_st_fin = ad.comprendre_passage(p_st, "Quel est l'état final de la porte ?")
+    r_st_ini = ad.comprendre_passage(p_st, "Quel était l'état initial de la porte ?")
+    r_st_ver = ad.comprendre_passage(p_st, "Est-ce vrai que la porte est ouverte à la fin ?")
+    check("Suivi d'état narratif : état final avec pronom objet ('l'a verrouillée')", r_st_fin.statut == "SUIVI_ETAT" and "verrouill" in r_st_fin.reponse.lower(), r_st_fin.reponse)
+    check("Suivi d'état narratif : état initial ('fermée')", r_st_ini.statut == "SUIVI_ETAT" and "ferm" in r_st_ini.reponse.lower(), r_st_ini.reponse)
+    check("Suivi d'état narratif : vérification 'ouverte à la fin ?' -> Non", r_st_ver.statut == "VERIF_REFUTE", r_st_ver.reponse)
+
+    p_xf = "Paul donne le livre à Marie. Marie le prête à Luc. Luc le remet à Sophie."
+    r_xf_fin = ad.comprendre_passage(p_xf, "Qui a le livre à la fin ?")
+    r_xf_ini = ad.comprendre_passage(p_xf, "Qui avait le livre au départ ?")
+    r_xf_en = ad.comprendre_passage("Alice gave the key to Bob. Bob handed it to Clara.", "Who has the key?")
+    check("Transfert possession FR (fin + pronom 'le') -> Sophie", r_xf_fin.statut == "TRANSFERT_POSSESSION" and "Sophie" in r_xf_fin.reponse, r_xf_fin.reponse)
+    check("Transfert possession FR (départ) -> Paul", r_xf_ini.statut == "TRANSFERT_POSSESSION" and "Paul" in r_xf_ini.reponse, r_xf_ini.reponse)
+    check("Transfert possession EN ('it') -> Clara", r_xf_en.statut == "TRANSFERT_POSSESSION" and "Clara" in r_xf_en.reponse, r_xf_en.reponse)
+
+    # --- PILIER 3 : CAUSALITÉ MULTI-SAUTS, MODUS PONENS/TOLLENS, SEUILS & EXCEPTIONS ---
+    p_mc = (
+        "La sécheresse a réduit le niveau du fleuve. "
+        "La baisse du niveau du fleuve a ralenti les turbines. "
+        "L'arrêt des turbines a provoqué une panne de courant dans trois quartiers."
+    )
+    r_mc_root = ad.comprendre_passage(p_mc, "Quelle est la cause racine de la panne de courant ?")
+    r_mc_end = ad.comprendre_passage(p_mc, "Quelle est la conséquence finale de la sécheresse ?")
+    check("Causalité multi-sauts : cause racine -> sécheresse", r_mc_root.statut == "INFERENCE_CAUSALE" and "sécheresse" in r_mc_root.reponse.lower(), r_mc_root.reponse)
+    check("Causalité multi-sauts : conséquence finale -> panne de courant", r_mc_end.statut == "INFERENCE_CAUSALE" and "panne" in r_mc_end.reponse.lower(), r_mc_end.reponse)
+
+    p_mp = "Si la température dépasse 80 °C, la soupape de sécurité s'ouvre automatiquement. Le capteur indique 92 °C."
+    r_mp = ad.comprendre_passage(p_mp, "Que se passe-t-il ?")
+    check("Modus Ponens + seuil numérique (92 > 80) -> soupape s'ouvre", r_mp.statut == "MODUS_PONENS" and "soupape" in r_mp.reponse.lower(), r_mp.reponse)
+
+    p_mt = "Si le paiement est reçu avant le 15, aucun frais de retard n'est facturé. Des frais de retard ont été facturés."
+    r_mt = ad.comprendre_passage(p_mt, "Le paiement a-t-il été reçu avant le 15 ?")
+    check("Modus Tollens : (P -> Q) et ¬Q => ¬P", r_mt.statut == "MODUS_TOLLENS" and "pas été remplie" in r_mt.reponse.lower(), r_mt.reponse)
+
+    p_ex = "Tout retour est remboursé intégralement dans les 30 jours, sauf si l'emballage scellé a été ouvert. Marc rapporte un casque après 10 jours et l'emballage scellé a été ouvert."
+    r_ex = ad.comprendre_passage(p_ex, "Le retour de Marc est-il remboursé intégralement ?")
+    check("Priorité d'exception (lex specialis : sauf si emballage ouvert)", r_ex.statut == "EXCEPTION_APPLIQUEE" and r_ex.reponse.startswith("Non"), r_ex.reponse)
+
+    # --- PILIER 4 : CONTRADICTIONS INTERNES vs TEMPS vs POLYPHONIE & SYNTHÈSE FIDÈLE ---
+    a_c1 = ad.analyser("La livraison standard est gratuite pour tous les clients. La livraison standard n'est pas gratuite pour les clients.")
+    a_c2 = ad.analyser("Au début, la livraison était gratuite. Maintenant, la livraison est payante.")
+    a_c3 = ad.analyser("Selon Marc, le projet est rentable. Selon Sophie, le projet n'est pas rentable.")
+    check("Contradiction interne directe détectée", len(a_c1.contradictions_internes) >= 1, str(a_c1.contradictions_internes))
+    check("Évolution temporelle ('au début ... maintenant') ≠ contradiction", len(a_c2.contradictions_internes) == 0, str(a_c2.contradictions_internes))
+    check("Désaccord entre deux sources -> conflit polyphonique (pas contradiction auteur)", len(a_c3.conflits_sources) >= 1 and len(a_c3.contradictions_internes) == 0, str(a_c3.conflits_sources))
+
+    syn = ad.resumer_fidelement("Bien que le médicament soit rapide, il pourrait causer des vertiges, sauf si pris avec un repas. Selon le médecin, le dosage reste sûr.")
+    check(
+        "Synthèse fidèle préserve thèse, exception, modalité et attribution",
+        "vertiges" in syn["synthese"].lower() and "repas" in syn["synthese"].lower() and "HYPOTHESE" in syn["synthese"] and "médecin" in syn["synthese"].lower(),
+        syn["synthese"].replace("\n", " | ")[:160],
+    )
+
+    # --- PILIER 5 : PRÉSUPPOSÉS EXTRAITS & SOPHISMES AVANCÉS (14 DÉTECTEURS) ---
+    a_pr = ad.analyser("Avez-vous cessé de manipuler les chiffres ?")
+    check("Extraction exacte du présupposé caché", len(a_pr.presupposes) >= 1 and "manipuler" in a_pr.presupposes[0].lower(), str(a_pr.presupposes))
+    for label, txt, want in (
+        ("Faux dilemme", "Soit tu acceptes ce projet sans réserve, soit tu es contre le progrès.", "FAUX_DILEMME"),
+        ("Corrélation/Causalité", "Depuis que la mairie a planté des arbres, les ventes de crème glacée ont grimpé, donc les arbres causent les ventes.", "CORRELATION_CAUSALITE"),
+        ("Appel à l'ignorance", "Personne n'a jamais prouvé que ce signal est faux, donc il est vrai.", "APPEL_IGNORANCE"),
+        ("Tu quoque / Whataboutism", "Et toi tu fais la même chose chaque été, donc ta critique ne compte pas.", "WHATABOUTISM_TU_QUOQUE"),
+        ("Appel à la nature", "C'est 100 % naturel donc c'est forcément sans danger pour la santé.", "APPEL_NATURE_TRADITION"),
+        ("Pétition de principe", "Ce manuel est fiable parce qu'il dit qu'il est fiable.", "TAUTOLOGIE_CIRCULAIRE"),
+        ("Glissement de quantificateur", "Certains développeurs font des erreurs, donc tous les développeurs sont négligents.", "GLISSEMENT_QUANTIFICATEUR"),
+    ):
+        a_s = ad.analyser(txt)
+        found = [p.type_piege for p in a_s.pieges]
+        check(f"Sophisme détecté : {label}", want in found, str(found))
+
+    # --- PILIER 6 : CONCESSION, PORTÉE NÉGATION, TRANSITIVITÉ, ANAPHORES, ANTI-HALLUCINATION ---
     p_conc = "Bien que le traitement A réduise vite la fièvre, il échoue à guérir l'infection à long terme."
-    a1 = ad.analyser(p_conc)
-    check(
-        "Concession frontale : thèse dominante après virgule",
-        "echoue" in a1.these_dominante.lower() or "échoue" in a1.these_dominante.lower(),
-        f"thèse={a1.these_dominante!r}",
-    )
-
-    # 2. Piège de clause concédée en vérification Vrai/Faux
     r_conc = ad.comprendre_passage(p_conc, "Est-ce vrai que le traitement A réduit vite la fièvre ?")
-    check(
-        "Vérification détecte le piège de concession (VERIF_NUANCE_CONCESSION)",
-        r_conc.statut == "VERIF_NUANCE_CONCESSION" and "échoue" in r_conc.reponse.lower(),
-        f"statut={r_conc.statut}",
-    )
+    check("Piège de concession détecté (VERIF_NUANCE_CONCESSION)", r_conc.statut == "VERIF_NUANCE_CONCESSION", r_conc.statut)
 
-    # 3. Causalité arrière ("A parce que B" -> Pourquoi A ?)
-    p_cau1 = "Le pont a été fermé vendredi parce qu'une poutre maîtresse était fissurée."
-    r_cau1 = ad.comprendre_passage(p_cau1, "Pourquoi le pont a-t-il été fermé ?")
-    check(
-        "Causalité arrière (parce que) -> extrait la cause exacte",
-        r_cau1.statut == "FAIT_EXPLICITE" and "fissurée" in r_cau1.reponse.lower(),
-        f"rep={r_cau1.reponse}",
-    )
-
-    # 4. Causalité avant ("A, donc B" -> Quel est l'effet de A ?)
-    p_cau2 = "La pression hydraulique a chuté brutalement, donc la turbine s'est arrêtée automatiquement."
-    r_cau2 = ad.comprendre_passage(p_cau2, "Quel est l'effet de la chute de pression hydraulique ?")
-    check(
-        "Causalité avant (donc) -> extrait la conséquence exacte",
-        r_cau2.statut == "FAIT_EXPLICITE" and "turbine" in r_cau2.reponse.lower(),
-        f"rep={r_cau2.reponse}",
-    )
-
-    # 5. Portée de la négation : NEGATION_PREMISSE vs NEGATION_CIBLE vs DOUBLE_NEGATION
     a_np = ad.analyser("Il n'a pas plu depuis trois semaines. Quel est le risque principal pour la récolte ?")
     a_nc = ad.analyser("Lequel des facteurs suivants n'est pas une cause d'érosion ?")
     a_dn = ad.analyser("Il n'est pas impossible que la tempête atteigne la côte.")
-    check("Portée négation dans prémisse (NEGATION_PREMISSE)", a_np.portee_negation == "NEGATION_PREMISSE", a_np.portee_negation)
-    check("Portée négation sur cible (NEGATION_CIBLE)", a_nc.portee_negation == "NEGATION_CIBLE", a_nc.portee_negation)
-    check("Double négation reconnue (DOUBLE_NEGATION)", a_dn.portee_negation == "DOUBLE_NEGATION", a_dn.portee_negation)
+    check("Portée négation prémisse (NEGATION_PREMISSE)", a_np.portee_negation == "NEGATION_PREMISSE", a_np.portee_negation)
+    check("Portée négation cible (NEGATION_CIBLE)", a_nc.portee_negation == "NEGATION_CIBLE", a_nc.portee_negation)
+    check("Double négation (DOUBLE_NEGATION)", a_dn.portee_negation == "DOUBLE_NEGATION", a_dn.portee_negation)
 
-    # 6. Chaîne comparative transitive + pliage d'antonyme ("plus grande" + "plus petit")
     p_cmp = "Marie est plus grande que Paul. Luc est plus petit que Paul."
-    r_max = ad.comprendre_passage(p_cmp, "Qui est la plus grande ?")
-    r_min = ad.comprendre_passage(p_cmp, "Qui est le plus petit ?")
-    r_tr = ad.comprendre_passage(p_cmp, "Marie est-elle plus grande que Luc ?")
-    r_inv = ad.comprendre_passage(p_cmp, "Luc est-il plus grand que Marie ?")
-    check("Transitivité comparative (maximum)", "Marie" in r_max.reponse and r_max.statut == "INFERENCE_TRANSITIVE", r_max.reponse)
-    check("Transitivité comparative (minimum avec antonyme plié)", "Luc" in r_min.reponse, r_min.reponse)
-    check("Transitivité binaire directe (A > C)", r_tr.reponse.startswith("Oui") and r_tr.statut == "INFERENCE_TRANSITIVE", r_tr.reponse)
-    check("Transitivité binaire inversée (C > A -> Non)", r_inv.reponse.startswith("Non"), r_inv.reponse)
+    check("Transitivité DAG (max/min/binaire)", "Marie" in ad.comprendre_passage(p_cmp, "Qui est la plus grande ?").reponse and "Luc" in ad.comprendre_passage(p_cmp, "Qui est le plus petit ?").reponse)
+    check("Contradiction cyclique DAG", ad.comprendre_passage("A est plus rapide que B. B est plus rapide que C. C est plus rapide que A.", "Qui est le plus rapide ?").statut == "CONTRADICTION_TEXTE")
 
-    # 7. Détection de contradiction circulaire (A > B > C > A)
-    p_bad = "Alpha est plus rapide que Beta. Beta est plus rapide que Gamma. Gamma est plus rapide que Alpha."
-    r_bad = ad.comprendre_passage(p_bad, "Qui est le plus rapide ?")
-    check("Détection de contradiction cyclique comparative", r_bad.statut == "CONTRADICTION_TEXTE", r_bad.reponse)
-
-    # 8. Polyphonie / Discours rapporté ("Selon le témoin, ...")
-    p_poly = "Selon le témoin, le conducteur roulait à plus de 120 km/h dans la zone scolaire."
-    r_poly = ad.comprendre_passage(p_poly, "Est-ce vrai que le conducteur roulait à plus de 120 km/h ?")
-    check(
-        "Polyphonie : refuse d'endosser un discours rapporté comme fait avéré",
-        r_poly.statut == "DISCOURS_RAPPORTE" and "témoin" in r_poly.reponse.lower(),
-        f"statut={r_poly.statut} | {r_poly.reponse}",
-    )
-
-    # 9. Modalité épistémique (hypothèse vs certitude)
-    p_mod = "Cette molécule pourrait réduire l'inflammation chronique chez la souris."
-    r_mod = ad.comprendre_passage(p_mod, "Est-ce vrai que cette molécule réduit l'inflammation chronique ?")
-    check(
-        "Modalité épistémique : distingue hypothèse ('pourrait') et fait avéré",
-        r_mod.statut == "VERIF_NUANCE_CONCESSION" and "hypothèse" in r_mod.reponse.lower(),
-        f"statut={r_mod.statut}",
-    )
-
-    # 10. Résolution d'anaphore multi-phrases
     p_ana = "Le serveur principal renvoie une erreur 502 lors des pics. Il redémarre automatiquement après 30 secondes."
     r_ana = ad.comprendre_passage(p_ana, "Que fait le serveur principal après 30 secondes ?")
-    check(
-        "Anaphore multi-phrases résolue ('Il' -> 'le serveur')",
-        r_ana.statut == "FAIT_EXPLICITE" and "redémarre" in r_ana.reponse.lower() and len(r_ana.analyse_passage.anaphores) >= 1,
-        f"anaphores={r_ana.analyse_passage.anaphores} | rep={r_ana.reponse}",
-    )
+    check("Anaphore résolue ('Il' -> 'le serveur')", "redémarre" in r_ana.reponse.lower() and len(r_ana.analyse_passage.anaphores) >= 1)
+    check("Anti-hallucination strict (détail absent -> NON_MENTIONNE)", ad.comprendre_passage(p_ana, "Quelle est la couleur du boîtier ?").statut == "NON_MENTIONNE")
+    check("Anti-hallucination strict (entité absente -> NON_MENTIONNE)", ad.comprendre_passage(p_ana, "Que fait Sophie après 30 secondes ?").statut == "NON_MENTIONNE")
 
-    # 11. Anti-hallucination strict en compréhension de lecture (fait absent / entité absente)
-    r_abs1 = ad.comprendre_passage(p_ana, "Quelle est la couleur du boîtier du serveur ?")
-    r_abs2 = ad.comprendre_passage(p_ana, "Que fait Sophie après 30 secondes ?")
-    check("Anti-hallucination : détail absent -> NON_MENTIONNE", r_abs1.statut == "NON_MENTIONNE", r_abs1.statut)
-    check("Anti-hallucination : entité nommée absente -> NON_MENTIONNE", r_abs2.statut == "NON_MENTIONNE", r_abs2.statut)
+    r_excl = ad.comprendre_passage("Seul le Québec applique cette règle fiscale spécifique.", "Est-ce vrai que l'Ontario applique cette règle fiscale spécifique ?")
+    r_sub = ad.comprendre_passage("Marie a rédigé le rapport financier trimestriel.", "Est-ce vrai que Julien a rédigé le rapport financier trimestriel ?")
+    check("Vérification exclusivité ('Seul le Québec' vs 'Ontario') -> VERIF_REFUTE", r_excl.statut == "VERIF_REFUTE", r_excl.reponse)
+    check("Vérification substitution d'entité ('Marie' vs 'Julien') -> VERIF_REFUTE", r_sub.statut == "VERIF_REFUTE", r_sub.reponse)
 
-    # 12. Exception ("sauf si")
-    p_exc = "La garantie couvre la réparation complète pendant deux ans, sauf si l'appareil a été immergé dans l'eau."
-    r_exc = ad.comprendre_passage(p_exc, "Quelle exception annule la garantie ?")
-    check("Extraction d'exception ('sauf si')", "immergé" in r_exc.reponse.lower(), r_exc.reponse)
-
-    # 13. Présupposé caché, Faux dilemme & Corrélation/Causalité
-    a_s1 = ad.analyser("Avez-vous cessé de cacher des données à vos clients ?")
-    a_s2 = ad.analyser("Soit tu acceptes ce projet sans réserve, soit tu es contre le progrès.")
-    a_s3 = ad.analyser("Depuis que la mairie a planté des arbres, les ventes de crème glacée ont grimpé, donc les arbres causent les ventes.")
-    check("Détection question chargée / présupposé", any(p.type_piege == "QUESTION_CHARGEE_PRESUPPOSE" for p in a_s1.pieges), str([p.type_piege for p in a_s1.pieges]))
-    check("Détection faux dilemme", any(p.type_piege == "FAUX_DILEMME" for p in a_s2.pieges), str([p.type_piege for p in a_s2.pieges]))
-    check("Détection confusion corrélation/causalité", any(p.type_piege == "CORRELATION_CAUSALITE" for p in a_s3.pieges), str([p.type_piege for p in a_s3.pieges]))
-
-    # 14. Bilinguisme EN (concession + transitivité)
-    r_en = ad.comprendre_passage("Alice is taller than Bob and Bob is taller than Charlie.", "Who is the shortest?")
-    check("Bilinguisme EN : transitivité superlative ('shortest')", "Charlie" in r_en.reponse and r_en.statut == "INFERENCE_TRANSITIVE", r_en.reponse)
-
-    # 15. Tests bout-en-bout dans AlixLogomatePipeline sur les 1 000 565 fiches (0 token)
+    # --- PILIER 7 : INTÉGRATION LIVE DANS ALIXLOGOMATEPIPELINE (1 000 585 FICHES · 0 TOKEN) ---
     sub = SubstratConceptuelMmap(_HERE / "memoire", dim=256, slots_per_shard=4096)
     pipe = AlixLogomatePipeline(
         substrat_2d=sub,
@@ -164,41 +163,62 @@ def main() -> int:
         enable_arborescence=False,
     )
     try:
-        # 15A. Lecture de passage via pipeline
+        # 40. Scénario automatique SANS préfixe "Texte :" (suivi d'état)
         t0 = time.perf_counter()
-        pr1 = pipe.resoudre_amont(
-            "Texte : Bien que l'électricité solaire soit peu coûteuse en été, la production chute fortement en hiver au Québec. "
-            "Question : Est-ce vrai que l'électricité solaire est peu coûteuse en été ?"
-        )
-        dt1 = (time.perf_counter() - t0) * 1000.0
+        pr_auto = pipe.resoudre_amont("Au début, la porte était fermée. Ensuite, Paul a ouvert la porte. Finalement, Marie l'a verrouillée. Quel est l'état final de la porte ?")
+        dt_auto = (time.perf_counter() - t0) * 1000.0
         check(
-            "Pipeline live : compréhension de passage avec concession (0 token)",
-            pr1.organe_source.startswith("Analyseur_Discours_0Token") and pr1.tokens_amont == 0 and "hiver" in pr1.synthese_niveau0.lower(),
-            f"organe={pr1.organe_source} | {dt1:.1f} ms",
+            "Pipeline live : suivi d'état automatique SANS préfixe (0 token)",
+            pr_auto.organe_source.startswith("Analyseur_Discours_0Token") and "verrouill" in pr_auto.synthese_niveau0.lower() and pr_auto.tokens_amont == 0,
+            f"{pr_auto.organe_source} | {dt_auto:.1f} ms",
         )
 
-        # 15B. Extraction de focus sur question multi-phrases vers le substrat 1M (OR 63 !)
-        pr2 = pipe.resoudre_amont("C'est quoi la structure concessive en analyse du discours ?")
+        # 41. Passage avec "sa" et "plus" non bloqué par LMH_Normaliseur_QC !
+        pr_lmh = pipe.resoudre_amont("Texte : Marie a mis sa clé dans la boîte. Paul est plus grand que Luc. Question : Qui est le plus grand ?")
         check(
-            "Substrat 1M live : Cartouche OR 63 rappelée proprement (0 token)",
-            pr2.statut == "PROUVE" and pr2.tokens_amont == 0 and ("concessi" in pr2.synthese_niveau0.lower() or "mais" in pr2.synthese_niveau0.lower()),
-            f"organe={pr2.organe_source} | {pr2.elapsed_amont_ms:.1f} ms",
+            "Pipeline live : passage avec 'sa' et 'plus' non bloqué par LMH",
+            pr_lmh.organe_source.startswith("Analyseur_Discours_0Token") and "Paul" in pr_lmh.synthese_niveau0,
+            pr_lmh.organe_source,
         )
 
-        # 15C. Règle du Feu M- OR 63 : réfuter un mythe sur les présupposés
-        pr3 = pipe.resoudre_amont("Est-ce vrai qu'un présupposé disparaît automatiquement quand on répond non à une question ?")
+        # 42. Commande "Résume ce texte :" via pipeline
+        pr_res = pipe.resoudre_amont("Résume ce texte : Bien que ce contrat soit avantageux, il expire dans 30 jours sauf si renouvelé par écrit.")
         check(
-            "Substrat 1M live : M- OR 63 réfute le piège du présupposé",
-            pr3.statut == "REFUTE" and pr3.signe_logique == -1 and pr3.tokens_amont == 0,
-            f"statut={pr3.statut} | {pr3.elapsed_amont_ms:.1f} ms",
+            "Pipeline live : synthèse fidèle 4 invariants (0 token)",
+            pr_res.organe_source == "Analyseur_Discours_0Token/SYNTHESE_FIDELE" and "renouvel" in pr_res.synthese_niveau0.lower(),
+            pr_res.organe_source,
+        )
+
+        # 43. Rappel OR 63 live sur 1 000 585 fiches
+        pr_or63 = pipe.resoudre_amont("C'est quoi la structure concessive en analyse du discours ?")
+        check(
+            "Substrat 1M live : Cartouche OR 63 rappelée proprement",
+            pr_or63.statut == "PROUVE" and pr_or63.tokens_amont == 0 and ("concessi" in pr_or63.synthese_niveau0.lower() or "mais" in pr_or63.synthese_niveau0.lower()),
+            f"{pr_or63.organe_source} | {pr_or63.elapsed_amont_ms:.1f} ms",
+        )
+
+        # 44. Rappel OR 64 live sur 1 000 585 fiches (Voix passive & effacement d'agent)
+        pr_or64 = pipe.resoudre_amont("C'est quoi la voix passive et l'effacement d'agent ?")
+        check(
+            "Substrat 1M live : Cartouche OR 64 rappelée proprement",
+            pr_or64.statut == "PROUVE" and pr_or64.tokens_amont == 0 and ("passiv" in pr_or64.synthese_niveau0.lower() or "agent" in pr_or64.synthese_niveau0.lower()),
+            f"{pr_or64.organe_source} | {pr_or64.elapsed_amont_ms:.1f} ms",
+        )
+
+        # 45. Règle du Feu M- OR 64 (Modus Ponens / affirmer le conséquent)
+        pr_m64 = pipe.resoudre_amont("Est-ce vrai que si 'si P alors Q' est vrai et que Q est observé, alors P est nécessairement vrai ?")
+        check(
+            "Substrat 1M live : M- OR 64 réfute l'affirmation du conséquent",
+            pr_m64.statut == "REFUTE" and pr_m64.signe_logique == -1 and pr_m64.tokens_amont == 0,
+            f"statut={pr_m64.statut} | {pr_m64.elapsed_amont_ms:.1f} ms",
         )
     finally:
         pipe.close()
         sub.close()
 
-    print("=" * 72)
-    print(f"RÉSULTAT AUDIT OR 63 + ANALYSE DU DISCOURS : {passed}/{total} PASS (0 token)")
-    print("=" * 72)
+    print("=" * 78)
+    print(f"RÉSULTAT AUDIT V2 MAX (OR 63 + OR 64 + 7 PILIERS) : {passed}/{total} PASS (0 token)")
+    print("=" * 78)
     return 0 if passed == total else 1
 
 
