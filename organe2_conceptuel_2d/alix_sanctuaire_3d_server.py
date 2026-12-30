@@ -78,9 +78,11 @@ class AlixSanctuaireRuntime:
             else:
                 installer_toutes_cartouches_or(self.sub)
         else:
-            # Si de nouvelles Cartouches OR scellées existent sur disque (ex. OR 52 Three.js), les installer proprement
+            # Si de nouvelles Cartouches OR scellées existent sur disque (ex. OR 52..60+), les installer proprement
             st_cur = self.sub.stats()
-            if list(CARTOUCHES_DIR.glob("*.jsonl")) and "or_52_threejs_webgl_3d" not in (st_cur.get("par_cartouche") or {}):
+            presentes = set((st_cur.get("par_cartouche") or {}).keys())
+            disque = {p.stem for p in CARTOUCHES_DIR.glob("or_*.jsonl")}
+            if disque - presentes:
                 installer_toutes_cartouches_or(self.sub)
 
         self.mem_pratique = MemoirePratiqueMmap(root / "memoire_pratique", dim=256, max_slots=16384)

@@ -859,6 +859,8 @@ from professeur_cartouches_or_vague5_b import CARTOUCHES_VAGUE_5B
 from professeur_cartouche_or_50_emotions import CARTOUCHE_OR_50
 from professeur_cartouche_or_51_humour import CARTOUCHE_OR_51
 from professeur_cartouche_or_52_threejs import CARTOUCHE_OR_52
+from professeur_cartouches_or_vague6_a import CARTOUCHES_OR_VAGUE6_A
+from professeur_cartouches_or_vague6_b import CARTOUCHES_OR_VAGUE6_B
 
 TOUTES_LES_CARTOUCHES_OR: Dict[str, List[FicheConcept2D]] = {
     "or_01_informatique_systemes": OR_01_INFORMATIQUE_SYSTEMES,
@@ -879,6 +881,8 @@ TOUTES_LES_CARTOUCHES_OR: Dict[str, List[FicheConcept2D]] = {
     **CARTOUCHE_OR_50,
     **CARTOUCHE_OR_51,
     **CARTOUCHE_OR_52,
+    **CARTOUCHES_OR_VAGUE6_A,
+    **CARTOUCHES_OR_VAGUE6_B,
 }
 
 

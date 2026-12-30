@@ -62,6 +62,7 @@ from moteur_raisonnement_2d import (
     detecter_action_outil_pc,
 )
 from moteur_scenarios_0token import MemoireScenariosMmap, executer_moteur_scenarios
+from presence_dialogue_0token import MemoireTravailConversation, PresenceDialogueVivante
 from sculpteur_salle_3d import SculpteurSalle3D
 
 
@@ -218,6 +219,8 @@ class AlixLogomatePipeline:
         self.meta_apprenant = meta_apprenant
         self.etat_interne = etat_interne
         self.sculpteur_salle = sculpteur_salle
+        self.presence_dialogue = PresenceDialogueVivante()
+        self.memoire_travail = MemoireTravailConversation(max_tours=6)
         self.enable_competences_op = enable_competences_op
         self.enable_scenarios = enable_scenarios
 
@@ -491,6 +494,7 @@ class AlixLogomatePipeline:
             "meta_apprenant_0token": self.meta_apprenant is not None,
             "etat_interne_veralume_cpc_v13": self.etat_interne is not None,
             "sculpteur_salle_3d_threejs": self.sculpteur_salle is not None,
+            "presence_dialogue_multitour_0token": True,
             "memoire_procedurale_playbooks_mmap": self.memoire_procedurale is not None and self.memoire_procedurale.stats()["total_procedures"] > 0,
             "c_core_10_cartouches_dll": self._c_bridge is not None,
             "arborescence_v15_lazy": self._arbo_available,
@@ -518,6 +522,11 @@ class AlixLogomatePipeline:
                 synthese_niveau0="Question vide : rien à traiter.",
                 elapsed_amont_ms=0.0,
             )
+
+        # 0-bis. Résolution d'anaphore de comparaison multi-tours ("Et par rapport au REER ?" / "Compare ça avec SSD")
+        anaph = self.memoire_travail.resoudre_anaphore_comparaison(raw_q)
+        if anaph:
+            raw_q = anaph
 
         # 0. Audit épistémique d'entrée (VERITAS + F1..F9 + Lucifer Nœud D — zéro censure)
         alertes_in: List[str] = []
@@ -727,6 +736,44 @@ class AlixLogomatePipeline:
                         "salle_update": res_s,
                     },
                 )
+
+        # 1I. Mémoire de Travail Multi-Tours ("plus simple", "exemple", "piège", "va plus loin") + Présence Conversationnelle Vivante
+        res_suivi = self.memoire_travail.traiter_relance_suivi(raw_q)
+        if res_suivi is not None:
+            return PreuveAmont(
+                question_brute=raw_q,
+                question_normalisee=q_norm,
+                registre_qc=registre,
+                organe_source=f"Memoire_Travail/{res_suivi['type']}",
+                statut="PROUVE",
+                signe_logique=1,
+                synthese_niveau0=res_suivi["reponse"],
+                faits_prouves=[res_suivi["reponse"]],
+                alertes_lucifer=alertes_in,
+                elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                details={"operationnel_verbatim": True, "suivi_concept": res_suivi["concept"]},
+            )
+
+        res_pres = self.presence_dialogue.repondre_presence(
+            raw_q,
+            etat_interne=self.etat_interne,
+            substrat_2d=self.substrat_2d,
+            sculpteur_salle=self.sculpteur_salle,
+        )
+        if res_pres is not None:
+            return PreuveAmont(
+                question_brute=raw_q,
+                question_normalisee=q_norm,
+                registre_qc=registre,
+                organe_source=f"Presence_Dialogue/{res_pres['type']}",
+                statut="PROUVE",
+                signe_logique=1,
+                synthese_niveau0=res_pres["reponse"],
+                faits_prouves=[res_pres["reponse"]],
+                alertes_lucifer=alertes_in,
+                elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                details={"operationnel_verbatim": True, "presence_type": res_pres["type"]},
+            )
 
         # 2A. Bus Unifié Total (22 Solveurs Kernel sur préfixes explicites `stoich:`, `smt:`, `lmh:`...)
         if self._bus_unifie is not None and low_raw.startswith(_BUS_PREFIXES):
@@ -1263,6 +1310,15 @@ class AlixLogomatePipeline:
             if pulse_etat.get("enquete_vcp1c") and preuve.statut in ("ABSTENTION", "PROUVE"):
                 if pulse_etat["enquete_vcp1c"] not in reponse:
                     reponse = reponse.rstrip() + "\n\n" + pulse_etat["enquete_vcp1c"]
+
+        # Mémorisation courte (6 derniers tours) pour relances naturelles ("plus simple", "exemple", "et par rapport à...")
+        self.memoire_travail.enregistrer_tour(
+            question=question,
+            reponse=reponse,
+            organe_source=preuve.organe_source,
+            statut=preuve.statut,
+            preuve_details=(preuve.details if isinstance(preuve.details, dict) else None),
+        )
 
         return {
             "question": question,
