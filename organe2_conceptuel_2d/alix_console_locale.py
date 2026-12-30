@@ -29,8 +29,10 @@ for _p in (str(_HERE), str(_ORG3), r"C:\Alix\Alix_Souveraine"):
 
 from alix_logomate_pipeline import AlixLogomatePipeline
 from alix_rwkv7_laser_engine import AlixRwkv7LaserEngine, Rwkv7LaserAdapter
+from bouche_vivante_mmap import BoucheVivanteMmap
 from distillateur_amont_0llm import distiller_en_alix_2d_0llm
 from mmap_conceptuel_2d import SubstratConceptuelMmap
+from moisson_langue_machine import executer_moisson_complete
 from socle_initial_alix import initialiser_socle_alix
 
 
@@ -73,9 +75,10 @@ def cherche_web_fr(sujet: str, timeout_s: float = 8.0) -> str | None:
 
 
 def main() -> None:
-    ap = argparse.ArgumentParser(description="Console locale souveraine Alix-Logomate (Amont 0-Token -> Bouche Aval)")
+    ap = argparse.ArgumentParser(description="Console locale souveraine Alix-Logomate (100 % 0-Token Amont -> Bouche Vivante .mmap)")
     ap.add_argument("--store", type=str, default=str(_HERE / "memoire"))
-    ap.add_argument("--bouche", type=str, default="zero", choices=["zero", "rwkv7"], help="Bouche aval : zero (0 neurone) ou rwkv7 (GPU OpenCL)")
+    ap.add_argument("--store-parole", type=str, default=str(_HERE / "memoire_parole"))
+    ap.add_argument("--bouche", type=str, default="vivante", choices=["vivante", "zero", "rwkv7"], help="Bouche aval : vivante (0-token .mmap, défaut), zero (brut), ou rwkv7 (hérité)")
     ap.add_argument("--laser", type=str, default=_pick_default_laser())
     ap.add_argument("--vocab", type=str, default=_pick_default_vocab())
     ap.add_argument("--backend", type=str, default="auto", choices=["auto", "gpu", "cpu"])
@@ -89,14 +92,28 @@ def main() -> None:
         initialiser_socle_alix(sub)
 
     laser_engine: AlixRwkv7LaserEngine | None = None
+    bouche_vivante: BoucheVivanteMmap | None = None
     bouche_adapter = None
-    if args.bouche == "rwkv7":
+    if args.bouche == "vivante":
+        p_parole = pathlib.Path(args.store_parole)
+        bouche_vivante = BoucheVivanteMmap(p_parole)
+        if bouche_vivante.stats()["constructions_actives_mpos"] == 0:
+            bouche_vivante.close()
+            executer_moisson_complete(p_parole)
+            bouche_vivante = BoucheVivanteMmap(p_parole)
+        st_p = bouche_vivante.stats()
+        bouche_adapter = bouche_vivante
+        bouche_desc = (
+            f"BOUCHE VIVANTE .MMAP (0 token · 0 GPU · {st_p['lexique_morpho']:,} mots morpho · "
+            f"{st_p['collocations_fr_qc']:,} collocations · {st_p['constructions_actives_mpos']} constructions M+)"
+        )
+    elif args.bouche == "rwkv7":
         t0 = time.perf_counter()
         laser_engine = AlixRwkv7LaserEngine(args.laser, args.vocab, n_threads=args.threads, backend=args.backend)
         bouche_adapter = Rwkv7LaserAdapter(laser_engine, temperature=args.temp)
-        bouche_desc = f"NIVEAU 1 — HYPER-LASER {laser_engine.backend.upper()} ({laser_engine.device_name} · {pathlib.Path(args.laser).name} · {(time.perf_counter()-t0)*1000:.0f} ms)"
+        bouche_desc = f"HÉRITÉ — HYPER-LASER {laser_engine.backend.upper()} ({laser_engine.device_name} · {pathlib.Path(args.laser).name} · {(time.perf_counter()-t0)*1000:.0f} ms)"
     else:
-        bouche_desc = "NIVEAU 0 — DÉTERMINISTE PUR (0 neurone · 0 token · 0 W GPU)"
+        bouche_desc = "NIVEAU 0 — BRUT DÉTERMINISTE (0 neurone · 0 token · 0 W GPU)"
 
     pipe = AlixLogomatePipeline(
         substrat_2d=sub,
@@ -110,9 +127,10 @@ def main() -> None:
     print(f"   Organes Amont : {pipe.organes_actifs()}")
     print(f"   Bouche Aval   : {bouche_desc}")
     print(f"   Web 0-LLM     : {'ON' if args.web else 'OFF (100 % hors-ligne)'}")
-    print("   Commandes     : /trace | /organes | /mmap | /web on|off | /enseigner <sujet>::<texte> | /quitter")
+    print("   Commandes     : /trace | /organes | /mmap | /parole | /corriger <phrase> | /web on|off | /enseigner <sujet>::<texte> | /quitter")
     print("=" * 98)
 
+    last_out = None
     try:
         while True:
             try:
@@ -133,7 +151,28 @@ def main() -> None:
                 continue
             if low == "/mmap":
                 st = sub.stats()
-                print(f"  [Mémoire .mmap] {st['total_fiches_mpos']} fiches M+ | {st['mmap_neg_brules']} M- | {st['par_echelle']}")
+                print(f"  [Mémoire Concepts .mmap] {st['total_fiches_mpos']} fiches M+ | {st['mmap_neg_brules']} M- | {st['par_echelle']}")
+                continue
+            if low == "/parole":
+                if bouche_vivante is None:
+                    print("  [Bouche Vivante inactive]")
+                else:
+                    print(" ", json.dumps(bouche_vivante.stats(), ensure_ascii=False, indent=2))
+                continue
+            if low.startswith("/corriger "):
+                if bouche_vivante is None or last_out is None:
+                    print("  [Rien à corriger ou Bouche Vivante inactive]")
+                else:
+                    bonne = user_in[10:].strip()
+                    old_cid = (last_out.get("meta_bouche") or {}).get("cid")
+                    res_c = bouche_vivante.enseigner_correction(
+                        last_out["preuve"],
+                        bonne,
+                        mauvaise_cid=old_cid,
+                        mauvaise_sortie=last_out["reponse"],
+                        cycle="CORRECTION_CHRISTIAN",
+                    )
+                    print(f"  [École Parole 1-coup] {res_c}")
                 continue
             if low == "/web on":
                 pipe.source_cherche = cherche_web_fr
@@ -156,6 +195,7 @@ def main() -> None:
                 continue
 
             out = pipe.repondre(user_in)
+            last_out = out
             if show_trace:
                 print(
                     f"  ── Amont : organe={out['organe_source']} | statut={out['statut']} | "
@@ -166,6 +206,8 @@ def main() -> None:
     finally:
         if laser_engine is not None:
             laser_engine.close()
+        if bouche_vivante is not None:
+            bouche_vivante.close()
         sub.close()
 
 

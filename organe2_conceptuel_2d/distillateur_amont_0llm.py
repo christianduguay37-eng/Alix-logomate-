@@ -142,14 +142,44 @@ def _infer_scale(text: str, sujet: str, echelle_hint: Optional[str] = None) -> s
     return best_scale
 
 
+_DANGLING_TAIL = frozenset({
+    "de", "du", "des", "d", "a", "au", "aux", "en", "le", "la", "les", "l",
+    "un", "une", "et", "ou", "ni", "mais", "pour", "dans", "sur", "sous",
+    "par", "avec", "sans", "vers", "chez", "entre", "qui", "que", "qu", "dont",
+    "son", "sa", "ses", "leur", "leurs", "ce", "cet", "cette", "ces",
+})
+
+
+def _truncate_clean(s: str, max_len: int = 210) -> str:
+    """Tronque proprement sur une frontière de mot, sans jamais couper un mot ni laisser une préposition pendante."""
+    s = _clean_space(s)
+    if len(s) <= max_len:
+        return s.rstrip(" ,;:-")
+    cut = s[:max_len]
+    # Reculer jusqu'au dernier espace si on coupe au milieu d'un mot
+    if len(s) > max_len and s[max_len] not in " .,;:!?":
+        sp = cut.rfind(" ")
+        if sp > max_len // 2:
+            cut = cut[:sp]
+    cut = cut.rstrip(" ,;:-")
+    # Retirer d'éventuelles prépositions/articles pendants en fin de tronçon
+    words = cut.split()
+    while len(words) > 4 and norm_ascii(words[-1].strip("',.")) in _DANGLING_TAIL:
+        words.pop()
+    return " ".join(words).rstrip(" ,;:-")
+
+
 def _infer_concept_name(sujet: str, text: str) -> str:
     s = _clean_space(sujet).strip(" ?!.,:;\"'«»")
+    # Retirer les articles initiaux (formes longues d'abord + espace obligatoire!)
+    s = re.sub(r"^(?:une|des|les|un|le|la)\s+|^(?:l'|l’)", "", s, flags=re.I).strip()
     if s and 2 <= len(s) <= 52:
-        return s
-    first = _split_sentences(text)[0] if _split_sentences(text) else text[:60]
+        return s[0].upper() + s[1:] if s[0].islower() else s
+    first = _split_sentences(text)[0] if _split_sentences(text) else text[:80]
     m = re.match(r"^(?:Le|La|Les|L'|Un|Une)?\s*([A-Za-zÀ-ÿ0-9\- ]{3,42}?)\s+(?:est|sont|designe|désigne|correspond|permet)", first)
     if m:
-        return _clean_space(m.group(1))
+        res = _clean_space(m.group(1))
+        return res[0].upper() + res[1:] if res else "Concept"
     kws = _extract_keywords(text, limit=2)
     return " ".join(kws[:2]).title() if kws else "Concept"
 
@@ -163,7 +193,7 @@ def _extract_horizontal_and_brulures(
     for sent in sentences:
         low = sent.lower()
         if _RE_REFUTE.search(low) and len(brulures) < 2:
-            brulures.append(sent[:150])
+            brulures.append(_truncate_clean(sent, 180))
 
         rel = None
         if _RE_OPPOSE.search(low):
@@ -185,11 +215,11 @@ def _extract_horizontal_and_brulures(
                     break
             if not cible:
                 cible = keywords[0] if keywords else "effet"
-            liens.append(LienHorizontal(relation=rel, cible=cible, detail=sent[:120]))
+            liens.append(LienHorizontal(relation=rel, cible=cible, detail=_truncate_clean(sent, 180)))
 
     if not liens:
         cible = keywords[0] if keywords else "propriete"
-        detail = sentences[0][:120] if sentences else "relation structurelle attestee"
+        detail = _truncate_clean(sentences[0], 180) if sentences else "relation structurelle attestee"
         liens.append(LienHorizontal(relation="IMPLIQUE", cible=cible, detail=detail))
 
     return liens, brulures
@@ -234,10 +264,10 @@ def distiller_en_alix_2d_0llm(
     else:
         contexte = "EXPLICATION"
 
-    # Axe vertical CDDI (dimensions / déterminants / indicateurs) extrait sans invention
-    dim_txt = sentences[0][:140]
-    det_txt = sentences[1][:140] if len(sentences) >= 2 else ", ".join(keywords[:3])
-    ind_txt = sentences[2][:120] if len(sentences) >= 3 else ", ".join(keywords[2:5] or keywords[:2])
+    # Axe vertical CDDI (dimensions / déterminants / indicateurs) extrait sans invention et sans troncature en plein mot
+    dim_txt = _truncate_clean(sentences[0], 210)
+    det_txt = _truncate_clean(sentences[1], 190) if len(sentences) >= 2 else ", ".join(keywords[:3])
+    ind_txt = _truncate_clean(sentences[2], 170) if len(sentences) >= 3 else ", ".join(keywords[2:5] or keywords[:2])
 
     # Formatage canonique ALIX-2D garanti conforme à `parse_alix_2d_text`
     def _safe_field(s: str) -> str:

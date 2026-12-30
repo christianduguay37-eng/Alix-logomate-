@@ -20,11 +20,13 @@ Règle architecturale absolue (Christian Duguay) :
        - Étage 4 (Contrat de Vérité Scellé `PreuveAmont`) :
            verrouille `statut`, `signe_logique`, `synthese_niveau0`, `faits_prouves`,
            `tokens_amont = 0`.
-  2. LA BOUCHE (Étage 5 — STRICTEMENT EN AVAL) :
-       - Niveau 0 (`bouche=None`) : `synthese_niveau0` (0 neurone, 0 token, 0 % hallucination).
-       - Niveau 1 (`bouche=Rwkv7LaserAdapter`) : habille UNIQUEMENT `PreuveAmont` en
-         québécois 50/50, sous garde d'invariance du signe logique (repli automatique
-         sur Niveau 0 si la bouche trahit le verdict amont !).
+  2. LA BOUCHE (Étage 5 — STRICTEMENT EN AVAL · 100 % 0-TOKEN PAR DÉFAUT) :
+       - Niveau Vivant (`bouche=BoucheVivanteMmap`) : 0 token, 0 Transformer, 0 GPU,
+         mémoire permanente `.mmap` (`M+`/`M-` stylistique + morphologie FR/QC +
+         collocations) qui apprend à parler français/québécois à l'infini, sous double
+         verrou (invariance du signe logique + préservation bit-à-bit des valeurs).
+       - Niveau 0 (`bouche=None`) : `synthese_niveau0` brut (diagnostic pur).
+       - Niveau Hérité (`bouche=Rwkv7LaserAdapter`) : optionnel uniquement.
 """
 
 from __future__ import annotations
@@ -537,8 +539,16 @@ class AlixLogomatePipeline:
 
     def verbaliser_aval(self, preuve: PreuveAmont) -> Tuple[str, Dict[str, Any]]:
         """Transforme `PreuveAmont` en parole humaine. Jamais appelé pour calculer ou distiller."""
-        # Les actions PC et les ambiguïtés/hors-noyau sortent toujours sans altération neurone
-        if preuve.statut in ("ACTION_PC", "AMBIGU", "OUT_OF_CORE") or self.bouche is None:
+        # Contrat machine strict pour ACTION_PC (<OP_JSON> intact)
+        if preuve.statut == "ACTION_PC" or self.bouche is None:
+            return preuve.synthese_niveau0, {"niveau_bouche": 0, "tokens_bouche": 0, "invariance_ok": True}
+
+        # Voie souveraine 100 % 0-token : Bouche Vivante .mmap (reçoit PreuveAmont structuré, 0 prompt LLM)
+        if hasattr(self.bouche, "verbaliser_preuve"):
+            return self.bouche.verbaliser_preuve(preuve, verifier_signe_fn=verifier_invariance_signe)
+
+        # Les ambiguïtés et hors-noyau sortent sans altération pour les bouches neurales héritées
+        if preuve.statut in ("AMBIGU", "OUT_OF_CORE"):
             return preuve.synthese_niveau0, {"niveau_bouche": 0, "tokens_bouche": 0, "invariance_ok": True}
 
         t0 = time.perf_counter()
