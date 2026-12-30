@@ -53,6 +53,7 @@ from executeur_outils_pc import ExecuteurOutilsPC, ResultatOutilPC
 from immunite_logomate import ImmuniteLogomate
 from memoire_pratique_mmap import MemoirePratiqueMmap
 from memoire_procedurale_mmap import MemoireProceduraleMmap
+from meta_apprenant_0token import MetaApprenant0Token
 from mmap_conceptuel_2d import SubstratConceptuelMmap
 from moteur_raisonnement_2d import (
     ChaineRaisonnement2D,
@@ -189,6 +190,7 @@ class AlixLogomatePipeline:
         memoire_pratique: Optional[MemoirePratiqueMmap] = None,
         memoire_procedurale: Optional[MemoireProceduraleMmap] = None,
         memoire_scenarios: Optional[MemoireScenariosMmap] = None,
+        meta_apprenant: Optional[MetaApprenant0Token] = None,
         executeur_pc: Optional[ExecuteurOutilsPC] = None,
         source_cherche: Optional[Callable[[str], Optional[str]]] = None,
         enable_web: bool = False,
@@ -209,6 +211,7 @@ class AlixLogomatePipeline:
         self.memoire_pratique = memoire_pratique
         self.memoire_procedurale = memoire_procedurale
         self.memoire_scenarios = memoire_scenarios
+        self.meta_apprenant = meta_apprenant
         self.enable_competences_op = enable_competences_op
         self.enable_scenarios = enable_scenarios
 
@@ -479,6 +482,7 @@ class AlixLogomatePipeline:
             "executeur_outils_pc_th117": self.executeur_pc is not None,
             "competences_operationnelles_0token": bool(self.enable_competences_op),
             "moteur_scenarios_brier_0token": bool(self.enable_scenarios),
+            "meta_apprenant_0token": self.meta_apprenant is not None,
             "memoire_procedurale_playbooks_mmap": self.memoire_procedurale is not None and self.memoire_procedurale.stats()["total_procedures"] > 0,
             "c_core_10_cartouches_dll": self._c_bridge is not None,
             "arborescence_v15_lazy": self._arbo_available,
@@ -1047,6 +1051,13 @@ class AlixLogomatePipeline:
                 if fiche is not None:
                     # Tout auto-apprentissage brut passe par le Sas de Quarantaine SEUIL (jamais mélangé aux Cartouches OR !)
                     grav = self.substrat_2d.graver_1shot(fiche, tier="SEUIL", cartouche="seuil_quarantaine")
+                    meta_exam = None
+                    if self.meta_apprenant is not None:
+                        meta_exam = self.meta_apprenant.auto_examiner_fiche(
+                            fiche, self.substrat_2d, immunite=self.immunite, nb_sources_independantes=1
+                        )
+                        st_k = "WIKIPEDIA_FR_PARQUET" if "WIKI" in src_tag.upper() else ("CATHEDRALE_LOCALE" if "CATHEDRALE" in src_tag.upper() else "WEB_OUVERT")
+                        self.meta_apprenant.enregistrer_resultat_strategie(st_k, succes_examen=meta_exam.passe)
                     synth_new = f"{fiche.concept} ({fiche.echelle}) : {fiche.vertical.to_text()}."
                     return PreuveAmont(
                         question_brute=raw_q,
@@ -1059,10 +1070,22 @@ class AlixLogomatePipeline:
                         faits_prouves=[synth_new],
                         alertes_lucifer=alertes_in,
                         elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
-                        details={"gravure": grav, "raw_2d": raw_2d, "source_0llm": src_tag, "tier": "SEUIL"},
+                        details={
+                            "gravure": grav,
+                            "raw_2d": raw_2d,
+                            "source_0llm": src_tag,
+                            "tier": "SEUIL",
+                            "meta_examen": (meta_exam.statut_promotion if meta_exam is not None else None),
+                        },
                     )
 
-        # 4. Abstention souveraine honnête (0 hallucination)
+        # 4. Abstention souveraine honnête (0 hallucination) + cartographie de l'angle mort en méta-mémoire
+        if self.meta_apprenant is not None:
+            self.meta_apprenant.enregistrer_lacune(
+                "LACUNE_CONCEPT",
+                chaine_2d.requete_cherche or q_norm,
+                question_brute=raw_q,
+            )
         return PreuveAmont(
             question_brute=raw_q,
             question_normalisee=q_norm,

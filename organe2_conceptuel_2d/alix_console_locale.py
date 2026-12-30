@@ -38,6 +38,7 @@ from memoire_procedurale_mmap import (
     MemoireProceduraleMmap,
     parser_commande_apprendre_procedure,
 )
+from meta_apprenant_0token import MetaApprenant0Token
 from mmap_conceptuel_2d import SubstratConceptuelMmap
 from moisson_langue_machine import executer_moisson_complete
 from moteur_scenarios_0token import MemoireScenariosMmap, charger_cas_json_et_predire
@@ -91,6 +92,7 @@ def main() -> None:
     ap.add_argument("--store-pratique", type=str, default=str(_HERE / "memoire_pratique"))
     ap.add_argument("--store-procedures", type=str, default=str(_HERE / "memoire_procedurale"))
     ap.add_argument("--store-scenarios", type=str, default=str(_HERE / "memoire_scenarios"))
+    ap.add_argument("--store-meta", type=str, default=str(_HERE / "memoire_meta"))
     ap.add_argument("--no-exec-pc", action="store_true", help="N'exécute pas automatiquement les outils PC en lecture seule (affiche uniquement <OP_JSON>)")
     ap.add_argument("--bouche", type=str, default="vivante", choices=["vivante", "zero", "rwkv7"], help="Bouche aval : vivante (0-token .mmap, défaut), zero (brut), ou rwkv7 (hérité)")
     ap.add_argument("--laser", type=str, default=_pick_default_laser())
@@ -117,6 +119,7 @@ def main() -> None:
         else:
             forger_et_sceller_playbooks_or(mem_proc)
     mem_scen = MemoireScenariosMmap(pathlib.Path(args.store_scenarios), dim=256, max_slots=4096)
+    meta_app = MetaApprenant0Token(pathlib.Path(args.store_meta), dim=256, max_slots=4096)
 
     laser_engine: AlixRwkv7LaserEngine | None = None
     bouche_vivante: BoucheVivanteMmap | None = None
@@ -148,6 +151,7 @@ def main() -> None:
         memoire_pratique=mem_pratique,
         memoire_procedurale=mem_proc,
         memoire_scenarios=mem_scen,
+        meta_apprenant=meta_app,
         enable_web=args.web,
     )
 
@@ -165,6 +169,7 @@ def main() -> None:
     print(f"   Web 0-LLM     : {'ON' if args.web else 'OFF (100 % hors-ligne)'}")
     print("   Commandes     : /trace | /organes | /mmap | /cartouches | /playbooks | /diag | /journal_pc")
     print("                   /scenarios | /scenario_json <fichier> | /maj_scenario | /verdict_scenario | /brier")
+    print("                   /meta | /lacunes | /etudier [sujet] | /candidates_or | /approuver_candidate <concept>")
     print("                   /apprendre_procedure <Titre :: Etape 1 | Etape 2 :: INTERDIT: ...> | /save_doc [nom.txt]")
     print("                   /promouvoir <concept> | /enseigner <sujet>::<texte> | /corriger <phrase> | /th117 stop|start | /quitter")
     print("=" * 98)
@@ -220,6 +225,9 @@ def main() -> None:
                         mauvaise_sortie=last_out["reponse"],
                         cycle="CORRECTION_CHRISTIAN",
                     )
+                    lac_p = meta_app.enregistrer_lacune("FRICTION_PAROLE", last_out["question"], question_brute=last_out["question"])
+                    if lac_p and lac_p.get("lid"):
+                        meta_app.marquer_lacune_resolue(lac_p["lid"], "Corrigé 1-coup M+/M- en Bouche Vivante")
                     print(f"  [École Parole 1-coup] {res_c}")
                 continue
             if low == "/web on":
@@ -229,6 +237,36 @@ def main() -> None:
             if low == "/web off":
                 pipe._cascade_sources.enable_web = False
                 print("  [Web Ouvert 0-LLM : DÉSACTIVÉ (Cathédrale + Wiki FR hors-ligne toujours actifs)]")
+                continue
+            if low == "/meta":
+                print("  [Méta-Apprenant 0-Token]", json.dumps(meta_app.rapport_meta(), ensure_ascii=False, indent=2))
+                continue
+            if low == "/lacunes":
+                ams = meta_app.diagnostiquer_angles_morts(12)
+                print(f"  [Angles morts prioritaires : {len(ams)}]")
+                for a in ams:
+                    print(f"    - [{a['type_lacune']}] prio={a['priorite']} (x{a['occurrences']}) : {a['sujet']}")
+                continue
+            if low == "/etudier" or low.startswith("/etudier "):
+                suj_ex = user_in[8:].strip()
+                res_et = meta_app.session_etude_autonome(
+                    sub,
+                    pipe._cascade_sources,
+                    immunite=pipe.immunite,
+                    sujets_explicites=([suj_ex] if suj_ex else None),
+                    max_items=4,
+                )
+                print("  [Session d'étude autonome (SEUIL + Auto-Examen 5 Portes)]", json.dumps(res_et, ensure_ascii=False, indent=2))
+                continue
+            if low == "/candidates_or":
+                cands = meta_app.lister_candidates_or()
+                print(f"  [Fiches SEUIL ayant passé l'auto-examen — En attente de validation humaine ({len(cands)})]")
+                for c in cands:
+                    print(f"    - {c['concept']} ({c['fiche_id']}) | statut={c['statut']} | score={c['score_examen']} | sources={c['nb_sources']}")
+                continue
+            if low.startswith("/approuver_candidate "):
+                cible_c = user_in[21:].strip()
+                print("  [Approbation humaine SEUIL -> OR]", json.dumps(meta_app.approuver_candidate_humain(cible_c, sub), ensure_ascii=False))
                 continue
             if low == "/scenarios":
                 print("  [Journal Scénarios & Calibration Brier]", json.dumps(mem_scen.rapport_brier(), ensure_ascii=False))
@@ -273,6 +311,8 @@ def main() -> None:
                 else:
                     try:
                         r_ver = mem_scen.enregistrer_verdict(toks[0], toks[1])
+                        if r_ver.get("brier_final", 0.0) > 0.18:
+                            meta_app.enregistrer_lacune("DERIVE_PREVISION", f"Calibration Brier {toks[0]} ({r_ver['outcome']})")
                         print("  [Verdict & Calibration Brier M+/M- OK]", json.dumps(r_ver, ensure_ascii=False, indent=2))
                     except Exception as exc:
                         print(f"  [Erreur /verdict_scenario] {exc}")
@@ -339,6 +379,7 @@ def main() -> None:
                 else:
                     fiche.validations_reelles = 3
                     grav = sub.graver_1shot(fiche, tier="OR", cartouche="enseigne_christian")
+                    meta_app.enregistrer_resultat_strategie("ENSEIGNEMENT_DIRECT_CHRISTIAN", succes_examen=True)
                     print(f"  [Gravure 1-coup OR 0-LLM : {grav['status']}]\n{raw_2d}")
                 continue
 
@@ -363,6 +404,7 @@ def main() -> None:
             laser_engine.close()
         if bouche_vivante is not None:
             bouche_vivante.close()
+        meta_app.close()
         mem_scen.close()
         mem_proc.close()
         mem_pratique.close()
