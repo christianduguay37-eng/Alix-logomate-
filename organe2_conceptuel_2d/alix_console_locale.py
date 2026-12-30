@@ -30,10 +30,12 @@ for _p in (str(_HERE), str(_ORG3), r"C:\Alix\Alix_Souveraine"):
 from alix_logomate_pipeline import AlixLogomatePipeline
 from alix_rwkv7_laser_engine import AlixRwkv7LaserEngine, Rwkv7LaserAdapter
 from bouche_vivante_mmap import BoucheVivanteMmap
+from cartouches_or import CARTOUCHES_DIR, installer_toutes_cartouches_or
 from distillateur_amont_0llm import distiller_en_alix_2d_0llm
 from memoire_pratique_mmap import MemoirePratiqueMmap
 from mmap_conceptuel_2d import SubstratConceptuelMmap
 from moisson_langue_machine import executer_moisson_complete
+from professeur_cartouches_or import forger_et_sceller_cartouches_or
 from socle_initial_alix import initialiser_socle_alix
 
 
@@ -89,9 +91,13 @@ def main() -> None:
     ap.add_argument("--web", action="store_true", help="Active l'apprentissage 0-LLM via Wikipedia FR sur ABSTENTION")
     args = ap.parse_args()
 
-    sub = SubstratConceptuelMmap(pathlib.Path(args.store), dim=256, max_slots=16384)
-    if len(sub.fiches_by_id) == 0:
+    sub = SubstratConceptuelMmap(pathlib.Path(args.store), dim=256, slots_per_shard=4096)
+    if sub.count_fiches() == 0:
         initialiser_socle_alix(sub)
+        if not list(CARTOUCHES_DIR.glob("*.jsonl")):
+            forger_et_sceller_cartouches_or(sub)
+        else:
+            installer_toutes_cartouches_or(sub)
 
     mem_pratique = MemoirePratiqueMmap(pathlib.Path(args.store_pratique), dim=256, max_slots=16384)
 
@@ -132,7 +138,7 @@ def main() -> None:
     print(f"   Organes Amont : {pipe.organes_actifs()}")
     print(f"   Bouche Aval   : {bouche_desc}")
     print(f"   Web 0-LLM     : {'ON' if args.web else 'OFF (100 % hors-ligne)'}")
-    print("   Commandes     : /trace | /organes | /mmap | /parole | /corriger <phrase> | /web on|off | /enseigner <sujet>::<texte> | /quitter")
+    print("   Commandes     : /trace | /organes | /mmap | /cartouches | /promouvoir <concept> | /parole | /corriger <phrase> | /web on|off | /enseigner <sujet>::<texte> | /quitter")
     print("=" * 98)
 
     last_out = None
@@ -156,7 +162,16 @@ def main() -> None:
                 continue
             if low == "/mmap":
                 st = sub.stats()
-                print(f"  [Mémoire Concepts .mmap] {st['total_fiches_mpos']} fiches M+ | {st['mmap_neg_brules']} M- | {st['par_echelle']}")
+                print(f"  [Mémoire Concepts .mmap] {st['total_fiches_mpos']} fiches ({st['mmap_pos_shards']} shards) | {st['mmap_neg_brules']} M- | tiers={st['par_tier']}")
+                continue
+            if low == "/cartouches":
+                st = sub.stats()
+                print(f"  [Cartouches OR vs Sas SEUIL] tiers={st['par_tier']} | LRU_RAM={st['lru_ram_fiches']}")
+                print(" ", json.dumps(st["par_cartouche"], ensure_ascii=False, indent=2))
+                continue
+            if low.startswith("/promouvoir "):
+                cible = user_in[12:].strip()
+                print(f"  [Promotion SEUIL -> OR] {sub.promouvoir_vers_or(cible)}")
                 continue
             if low == "/parole":
                 if bouche_vivante is None:
@@ -194,9 +209,9 @@ def main() -> None:
                 if fiche is None:
                     print(f"  [Distillation 0-LLM échouée] {errs}")
                 else:
-                    fiche.validations_reelles = 1
-                    grav = sub.graver_1shot(fiche)
-                    print(f"  [Gravure 1-coup 0-LLM : {grav['status']}]\n{raw_2d}")
+                    fiche.validations_reelles = 3
+                    grav = sub.graver_1shot(fiche, tier="OR", cartouche="enseigne_christian")
+                    print(f"  [Gravure 1-coup OR 0-LLM : {grav['status']}]\n{raw_2d}")
                 continue
 
             out = pipe.repondre(user_in)

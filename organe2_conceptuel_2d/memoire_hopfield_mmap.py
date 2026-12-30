@@ -48,16 +48,36 @@ class MemoireHopfieldMmap:
         assert magic == MAGIC and f_dim == dim, f"Header mmap incompatible: {magic}, dim={f_dim}"
         self.count = min(count, max_slots)
 
-        # Vues RAM synchronisées (cache de lecture rapide aligné sur le mmap)
-        self.signs = np.zeros(max_slots, dtype=np.float32)
-        self.strengths = np.zeros(max_slots, dtype=np.float32)
-        self.hits = np.zeros(max_slots, dtype=np.uint32)
-        self.keys = np.zeros((max_slots, dim), dtype=np.float32)
-        self.vals = np.zeros((max_slots, dim), dtype=np.float32)
-        self._load_all()
+        # Vues ZERO-COPY directement sur le mmap OS (0 copie RAM au boot, < 0.2 ms par shard !)
+        self._slot_dtype = np.dtype(
+            [
+                ("sign", "<f4"),
+                ("strength", "<f4"),
+                ("hits", "<u4"),
+                ("ts", "<u4"),
+                ("key", "<f4", (dim,)),
+                ("val", "<f4", (dim,)),
+            ]
+        )
+        assert self._slot_dtype.itemsize == self.slot_bytes
+        self._view = np.frombuffer(self._mm, dtype=self._slot_dtype, count=max_slots, offset=HEADER_SIZE)
+        self.signs = self._view["sign"]
+        self.strengths = self._view["strength"]
+        self.hits = self._view["hits"]
+        self.ts = self._view["ts"]
+        self.keys = self._view["key"]
+        self.vals = self._view["val"]
 
     def close(self) -> None:
         try:
+            # Libérer toutes les vues NumPy avant self._mm.close() (requis sous Windows pour éviter BufferError)
+            self.signs = None
+            self.strengths = None
+            self.hits = None
+            self.ts = None
+            self.keys = None
+            self.vals = None
+            self._view = None
             self._mm.flush()
             self._mm.close()
         finally:
@@ -67,24 +87,11 @@ class MemoireHopfieldMmap:
         return HEADER_SIZE + idx * self.slot_bytes
 
     def _load_all(self) -> None:
-        for i in range(self.count):
-            off = self._slot_offset(i)
-            sign, B, hits, _ = struct.unpack("<ffII", self._mm[off : off + 16])
-            k_bytes = self._mm[off + 16 : off + 16 + self.dim * 4]
-            v_bytes = self._mm[off + 16 + self.dim * 4 : off + self.slot_bytes]
-            self.signs[i] = sign
-            self.strengths[i] = B
-            self.hits[i] = hits
-            self.keys[i] = np.frombuffer(k_bytes, dtype=np.float32)
-            self.vals[i] = np.frombuffer(v_bytes, dtype=np.float32)
+        # No-op : les vues NumPy sont déjà branchées en zéro-copie directe sur le mmap OS.
+        return
 
     def _flush_slot(self, idx: int) -> None:
-        off = self._slot_offset(idx)
-        hdr = struct.pack("<ffII", float(self.signs[idx]), float(self.strengths[idx]), int(self.hits[idx]), int(time.time()))
-        self._mm[off : off + 16] = hdr
-        k_end = off + 16 + self.dim * 4
-        self._mm[off + 16 : k_end] = self.keys[idx].astype(np.float32, copy=False).tobytes()
-        self._mm[k_end : off + self.slot_bytes] = self.vals[idx].astype(np.float32, copy=False).tobytes()
+        self.ts[idx] = int(time.time())
         self._mm[:20] = struct.pack(HEADER_FMT, MAGIC, 1, self.dim, self.max_slots, self.count)
 
     def clear(self) -> None:

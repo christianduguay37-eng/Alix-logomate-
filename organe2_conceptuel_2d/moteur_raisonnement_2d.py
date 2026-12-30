@@ -265,6 +265,23 @@ class MoteurRaisonnement2D:
         ctx = ana["contexte"]
         trace.append(f"1. Zoom & Contexte : ECHELLE={ech or 'AUTO'} | CONTEXTE={ctx} | compare={ana['is_compare']} | verif={ana['is_verif']}")
 
+        # 1B. Épreuve globale Règle du Feu M- (O(1) via B-Tree `idx_brule_tokens` + garde de polarité)
+        # Empêche un distracteur Wikipédia SEUIL de masquer une brûlure OR certifiée !
+        mneg_global = self.substrat.sonder_brulures_mneg_globales(question)
+        if mneg_global is not None:
+            f_br, br_txt, sc_br = mneg_global
+            trace.append(f"1B. Règle du Feu M- globale déclenchée sur {f_br.concept} (score={sc_br}) -> REFUTE ({br_txt!r})")
+            self.substrat.cycle_plasticite_nodale([f_br.fiche_id], alpha=0.12, beta=0.0)
+            return ChaineRaisonnement2D(
+                question=question,
+                echelle=ech or f_br.echelle,
+                contexte=ctx,
+                verdict="REFUTE",
+                fiches_actives=[f_br],
+                brule_declenche=br_txt,
+                trace_etapes=trace,
+            )
+
         # 2. Sonde 2D dans le `.mmap` (top 3 candidats pour supporter le croisement multi-fiches !)
         hits = self.substrat.sonder_top_k(question, echelle_hint=ech, top_k=3, seuil=seuil_rappel)
         if not hits:

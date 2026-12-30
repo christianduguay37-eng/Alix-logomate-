@@ -510,19 +510,33 @@ class AlixLogomatePipeline:
                 nr = self._lmh_normalize(raw_q)
                 registre = nr.detected_register.name
                 if nr.status == "AMBIGUOUS_INPUT":
-                    toks = ", ".join(f"'{a.token}' ({' / '.join(a.candidates)})" for a in nr.ambiguous_tokens)
-                    return PreuveAmont(
-                        question_brute=raw_q,
-                        question_normalisee=nr.normalized_text,
-                        registre_qc=registre,
-                        organe_source="LMH_Normaliseur_QC",
-                        statut="AMBIGU",
-                        signe_logique=0,
-                        synthese_niveau0=f"Ambiguïté d'entrée détectée sur {toks} — précise le sens voulu avant que je tranche.",
-                        alertes_lucifer=alertes_in,
-                        elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                    # Lever la fausse ambiguïté sur "plus <adjectif> (que)" qui est 100 % comparatif (+P) et jamais "pu" (¬P)
+                    amb_toks = [a.token.lower() for a in nr.ambiguous_tokens]
+                    is_clear_comparative_plus = (
+                        amb_toks == ["plus"]
+                        and bool(
+                            re.search(
+                                r"\b(?:est|sont|etait|était|sera|soit|semble|devient|reste|le|la|les|beaucoup|bien|encore|liquide|fluide|objet|systeme|système|modele|modèle|moteur|cache|disque|freine|roule|chauffe|dissout|produit)\s+plus\s+[a-zà-ÿ]{3,}|\bplus\s+[a-zà-ÿ]{3,}\s+que\b",
+                                low_raw,
+                            )
+                        )
                     )
-                q_norm = nr.normalized_text or raw_q
+                    if not is_clear_comparative_plus:
+                        toks = ", ".join(f"'{a.token}' ({' / '.join(a.candidates)})" for a in nr.ambiguous_tokens)
+                        return PreuveAmont(
+                            question_brute=raw_q,
+                            question_normalisee=nr.normalized_text,
+                            registre_qc=registre,
+                            organe_source="LMH_Normaliseur_QC",
+                            statut="AMBIGU",
+                            signe_logique=0,
+                            synthese_niveau0=f"Ambiguïté d'entrée détectée sur {toks} — précise le sens voulu avant que je tranche.",
+                            alertes_lucifer=alertes_in,
+                            elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                        )
+                    q_norm = raw_q
+                else:
+                    q_norm = nr.normalized_text or raw_q
 
             # 1C. Détection honnête hors-noyau (ironie / contrefactuel / focus)
             if self._lmh_out_of_core is not None:
@@ -912,7 +926,8 @@ class AlixLogomatePipeline:
                     provenance=src_tag,
                 )
                 if fiche is not None:
-                    grav = self.substrat_2d.graver_1shot(fiche)
+                    # Tout auto-apprentissage brut passe par le Sas de Quarantaine SEUIL (jamais mélangé aux Cartouches OR !)
+                    grav = self.substrat_2d.graver_1shot(fiche, tier="SEUIL", cartouche="seuil_quarantaine")
                     synth_new = f"{fiche.concept} ({fiche.echelle}) : {fiche.vertical.to_text()}."
                     return PreuveAmont(
                         question_brute=raw_q,
@@ -925,7 +940,7 @@ class AlixLogomatePipeline:
                         faits_prouves=[synth_new],
                         alertes_lucifer=alertes_in,
                         elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
-                        details={"gravure": grav, "raw_2d": raw_2d, "source_0llm": src_tag},
+                        details={"gravure": grav, "raw_2d": raw_2d, "source_0llm": src_tag, "tier": "SEUIL"},
                     )
 
         # 4. Abstention souveraine honnête (0 hallucination)

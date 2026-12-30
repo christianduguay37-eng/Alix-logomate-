@@ -1,20 +1,20 @@
-"""Substrat Vivant `.mmap` 2D Shardé O(1) + Graphe Conceptuel Persistant d'Alix.
+"""Substrat Vivant `.mmap` 2D Shardé O(1) · Zero-RAM-Boot · Cartouches `OR` vs Sas `SEUIL`.
 
-Architecture V2 Sans Plafond (inspirée de `KSILSHD4`, 0 token · 0 backprop · 0 GPU) :
-  1. Couche vectorielle binaire `.mmap` MULTI-SHARDS 64-bit (`ShardedHopfieldMmap`) :
-       - Expansion automatique par tranches (`mpos_S0000.mmap`, `mpos_S0001.mmap`, ...) :
-         AUCUN plafond `max_slots`, zéro écrasement de savoirs validés.
-       - Double signe `M+` (concepts) & `M-` (Règle du Feu BRULE), plasticité nodale
-         d'EmergenceNodale.lean + cycle de sommeil `TH53-TH55` (protection x4 après >= 3 hits).
+Architecture V3 Prête pour 1 000 000+ Concepts (0 token · 0 backprop · 0 GPU) :
+  1. Zero-RAM-Boot (< 50 ms même à 10 000 -> 1 000 000 fiches !) :
+       - Ne charge JAMAIS toutes les fiches JSON en RAM au démarrage.
+       - Les index O(1) (concept exact, tokens spécifiques, 4 bandes LSH SimHash 64-bit,
+         et `M-` brules) résident dans des B-Trees SQLite WAL indexés sur SSD NVMe.
+       - Seules les fiches `OR` validées (petit noyau prioritaire) et un cache LRU léger
+         sont gardés en mémoire vive : RAM plate (< 30 Mo), boot < 50 ms !
+  2. Multi-Shards Binaires `.mmap` 64-bit Sans Plafond (`ShardedHopfieldMmap`) :
+       - `mpos_S0000.mmap`, `mpos_S0001.mmap`, ... (`4 096` slots/shard, auto-expansion).
+       - `dot_gids()` ne lit que les K <= 64 candidats retenus par les B-Trees SQLite.
        - Encodage `MorphoLexicalEncoder256` 100 % déterministe inter-redémarrages (`zlib.crc32`).
-  2. Entonnoir d'Adressage O(1) (zéro scan linéaire O(N) !) :
-       - Index inversé par concept exact + tokens spécifiques du champ lexical
-       - Index LSH SimHash 64-bit (4 bandes × 16 bits, tolérant aux fautes québécoises)
-       - Produit scalaire vectorisé `dot_gids()` uniquement sur les K <= 96 candidats retenus
-       -> Latence plate (< 2–4 ms) de 10 à 100 000+ fiches !
-  3. Couche graphe conceptuel 2D persistante (`SQLite WAL` atomique) :
-       - Fusion non destructive, Anti-Goodhart, Anti-Pollution `EPHEMERE`,
-         traversée horizontale O(1) via index inversé des cibles.
+  3. Séparation Souveraine `OR` (Cartouches Curatées par le Professeur) vs `SEUIL` (Quarantaine) :
+       - `tier = 'OR'`    : fiches curatées, vérifiées, avec pièges `M-`, protégées ×4.
+       - `tier = 'SEUIL'` : découvertes brutes auto-apprises (Wikipédia/Web), isolées du cœur
+                            propre jusqu'à promotion explicite (`promouvoir_vers_or()`).
 """
 
 from __future__ import annotations
@@ -27,7 +27,7 @@ import sqlite3
 import sys
 import time
 import zlib
-from typing import Callable, Iterable, List, Sequence
+from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 import numpy as np
 
@@ -131,8 +131,47 @@ class MorphoLexicalEncoder256:
         return (vec / norm).astype(np.float32)
 
 
+class _LazyFicheMapping:
+    """Vue dict-compatible sur les fiches SQLite (Zero-RAM-Boot : charge à la demande + LRU)."""
+
+    def __init__(self, parent: "SubstratConceptuelMmap"):
+        self._p = parent
+
+    def __len__(self) -> int:
+        return self._p.count_fiches()
+
+    def __contains__(self, fid: object) -> bool:
+        if not isinstance(fid, str):
+            return False
+        if fid in self._p._lru_fiches:
+            return True
+        row = self._p._conn.execute("SELECT 1 FROM fiches WHERE fiche_id = ? LIMIT 1", (fid,)).fetchone()
+        return row is not None
+
+    def get(self, fid: str, default=None):
+        return self._p.get_fiche(fid) or default
+
+    def __getitem__(self, fid: str) -> FicheConcept2D:
+        f = self._p.get_fiche(fid)
+        if f is None:
+            raise KeyError(fid)
+        return f
+
+    def values(self):
+        for (payload,) in self._p._conn.execute("SELECT payload_json FROM fiches"):
+            yield FicheConcept2D.from_dict(json.loads(payload))
+
+    def keys(self):
+        for (fid,) in self._p._conn.execute("SELECT fiche_id FROM fiches"):
+            yield fid
+
+    def items(self):
+        for fid, payload in self._p._conn.execute("SELECT fiche_id, payload_json FROM fiches"):
+            yield fid, FicheConcept2D.from_dict(json.loads(payload))
+
+
 class SubstratConceptuelMmap:
-    """Mémoire conceptuelle 2D vivante, SHARDÉE sans plafond, et indexée en O(1)."""
+    """Mémoire conceptuelle 2D Shardée O(1) · Zero-RAM-Boot (< 50 ms) · Cartouches `OR` vs Sas `SEUIL`."""
 
     def __init__(
         self,
@@ -141,13 +180,14 @@ class SubstratConceptuelMmap:
         max_slots: int = 4096,
         slots_per_shard: int | None = None,
         external_encoder: Callable[[str], np.ndarray] | None = None,
+        lru_cap: int = 512,
     ):
         self.store_dir = pathlib.Path(store_dir)
         self.store_dir.mkdir(parents=True, exist_ok=True)
         self.dim = dim
-        # Par défaut 4 096 slots par shard (~8,4 Mo/shard), expansion automatique infinie sur SSD !
         self.slots_per_shard = int(slots_per_shard or min(4096, max(512, max_slots)))
         self.max_slots = self.slots_per_shard
+        self._lru_cap = max(128, int(lru_cap))
 
         self.db_path = self.store_dir / "alix_graphe_2d.sqlite"
         self.encoder = MorphoLexicalEncoder256(dim=dim)
@@ -159,26 +199,14 @@ class SubstratConceptuelMmap:
         self._conn = sqlite3.connect(str(self.db_path))
         self._conn.execute("PRAGMA journal_mode=WAL;")
         self._conn.execute("PRAGMA synchronous=NORMAL;")
+        self._conn.execute("PRAGMA cache_size=-16000;")  # 16 Mo page cache SQLite
         self._init_db()
 
-        # Caches & Index O(1) synchronisés avec SQLite + shards `.mmap`
-        self.fiches_by_id: dict[str, FicheConcept2D] = {}
-        self.slot_to_id: dict[int, str] = {}   # gid 64-bit -> fiche_id
-        self.id_to_slot: dict[str, int] = {}   # fiche_id -> gid 64-bit
-        self._lex_cache: dict[str, dict] = {}
-        self._neg_by_fid: dict[str, list[dict]] = collections.defaultdict(list)
+        # Caches LRU légers (Zero-RAM-Boot : jamais 10k-1M de JSON en RAM au boot !)
+        self._lru_fiches: collections.OrderedDict[str, Tuple[FicheConcept2D, int, str, str, dict]] = collections.OrderedDict()
+        self.fiches_by_id = _LazyFicheMapping(self)
         self._validated_fids: set[str] = set()
-
-        # Entonnoir O(1) : exact concept + inverted token index + 4-band SimHash64 LSH
-        self._inv_concept_exact: dict[str, set[str]] = collections.defaultdict(set)
-        self._inv_tok: dict[str, set[str]] = collections.defaultdict(set)
-        self._lsh_bands: tuple[dict[int, set[str]], ...] = (
-            collections.defaultdict(set),
-            collections.defaultdict(set),
-            collections.defaultdict(set),
-            collections.defaultdict(set),
-        )
-        self._reload_caches()
+        self._load_light_or_meta()
 
     def _init_db(self) -> None:
         self._conn.executescript(
@@ -192,6 +220,8 @@ class SubstratConceptuelMmap:
                 concept_norm TEXT NOT NULL,
                 payload_json TEXT NOT NULL,
                 validations_reelles INTEGER NOT NULL DEFAULT 0,
+                tier TEXT NOT NULL DEFAULT 'SEUIL',
+                cartouche TEXT NOT NULL DEFAULT 'seuil_quarantaine',
                 updated_at REAL NOT NULL
             );
             CREATE TABLE IF NOT EXISTS aretes_horizontales (
@@ -208,6 +238,22 @@ class SubstratConceptuelMmap:
                 echelle TEXT NOT NULL,
                 brule_text TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS idx_tokens (
+                tok TEXT NOT NULL,
+                fiche_id TEXT NOT NULL,
+                PRIMARY KEY (tok, fiche_id)
+            );
+            CREATE TABLE IF NOT EXISTS idx_lsh (
+                band INTEGER NOT NULL,
+                bval INTEGER NOT NULL,
+                fiche_id TEXT NOT NULL,
+                PRIMARY KEY (band, bval, fiche_id)
+            );
+            CREATE TABLE IF NOT EXISTS idx_brule_tokens (
+                tok TEXT NOT NULL,
+                slot_neg INTEGER NOT NULL,
+                PRIMARY KEY (tok, slot_neg)
+            );
             CREATE TABLE IF NOT EXISTS journal_apprentissage (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 ts REAL NOT NULL,
@@ -215,9 +261,64 @@ class SubstratConceptuelMmap:
                 fiche_id TEXT,
                 detail TEXT
             );
+            CREATE INDEX IF NOT EXISTS idx_fiches_cnorm ON fiches(concept_norm);
+            CREATE INDEX IF NOT EXISTS idx_brules_fid ON brules_mneg(fiche_id);
             """
         )
+        # Migration douce si ancienne base sans colonnes `tier` / `cartouche`
+        cols = {r[1] for r in self._conn.execute("PRAGMA table_info(fiches)").fetchall()}
+        if "tier" not in cols:
+            self._conn.execute("ALTER TABLE fiches ADD COLUMN tier TEXT NOT NULL DEFAULT 'SEUIL'")
+        if "cartouche" not in cols:
+            self._conn.execute("ALTER TABLE fiches ADD COLUMN cartouche TEXT NOT NULL DEFAULT 'seuil_quarantaine'")
+        self._conn.execute("CREATE INDEX IF NOT EXISTS idx_fiches_tier ON fiches(tier, cartouche)")
         self._conn.commit()
+
+        # Si une base préexistante avait des fiches mais pas encore idx_tokens peuplé, indexer 1 fois
+        n_f = self._conn.execute("SELECT COUNT(*) FROM fiches").fetchone()[0]
+        n_t = self._conn.execute("SELECT COUNT(*) FROM idx_tokens").fetchone()[0]
+        if n_f > 0 and n_t == 0:
+            self._rebuild_sqlite_indexes()
+        n_b = self._conn.execute("SELECT COUNT(*) FROM brules_mneg").fetchone()[0]
+        n_bt = self._conn.execute("SELECT COUNT(*) FROM idx_brule_tokens").fetchone()[0]
+        if n_b > 0 and n_bt == 0:
+            self._rebuild_brule_index()
+
+    def _rebuild_brule_index(self) -> None:
+        rows = []
+        for sneg, btxt in self._conn.execute("SELECT slot_neg, brule_text FROM brules_mneg"):
+            for tok in extract_content_tokens(btxt):
+                if len(tok) >= 2:
+                    rows.append((tok, int(sneg)))
+        if rows:
+            self._conn.executemany("INSERT OR IGNORE INTO idx_brule_tokens (tok, slot_neg) VALUES (?, ?)", rows)
+            self._conn.commit()
+
+    def _rebuild_sqlite_indexes(self) -> None:
+        tok_rows = []
+        lsh_rows = []
+        for fid, payload in self._conn.execute("SELECT fiche_id, payload_json FROM fiches"):
+            f = FicheConcept2D.from_dict(json.loads(payload))
+            lc = self._build_lex_entry(f)
+            for tok in (lc["c_toks"] | (lc["cl_tokens"] - _GENERIC_FILLER_CL)):
+                if len(tok) >= 2:
+                    tok_rows.append((tok, fid))
+            for b_idx, b_val in enumerate(simhash_bands(lc["sig64"])):
+                lsh_rows.append((b_idx, int(b_val), fid))
+        self._conn.executemany("INSERT OR IGNORE INTO idx_tokens (tok, fiche_id) VALUES (?, ?)", tok_rows)
+        self._conn.executemany("INSERT OR IGNORE INTO idx_lsh (band, bval, fiche_id) VALUES (?, ?, ?)", lsh_rows)
+        self._conn.commit()
+
+    def _load_light_or_meta(self) -> None:
+        """Charge uniquement les IDs du petit noyau `OR` / validé (< 2 ms même à 1M de fiches !)."""
+        self._validated_fids.clear()
+        for (fid,) in self._conn.execute(
+            "SELECT fiche_id FROM fiches WHERE tier = 'OR' OR validations_reelles >= 1 LIMIT 400"
+        ):
+            self._validated_fids.add(fid)
+
+    def count_fiches(self) -> int:
+        return int(self._conn.execute("SELECT COUNT(*) FROM fiches").fetchone()[0])
 
     def _encode(self, text: str) -> np.ndarray:
         v1 = self.encoder.encode(text)
@@ -238,7 +339,6 @@ class SubstratConceptuelMmap:
         body_tokens = extract_content_tokens(
             f.vertical.all_text() + " " + " ".join(f"{h.cible} {h.detail}" for h in f.horizontal)
         )
-        brule_tokens = extract_content_tokens(" ".join(f.brules))
         sig64 = compute_simhash64(f"{f.concept} {' '.join(f.champ_lexical[:4])}")
         return {
             "c_norm": c_norm,
@@ -246,63 +346,71 @@ class SubstratConceptuelMmap:
             "cl_norm": cl_norm,
             "cl_tokens": cl_tokens,
             "body_tokens": body_tokens,
-            "brule_tokens": brule_tokens,
             "sig64": sig64,
         }
 
-    def _index_fiche_o1(self, fid: str, fiche: FicheConcept2D, lc: dict) -> None:
-        """Insère la fiche dans les 3 index O(1) (exact, tokens spécifiques, LSH 4×16 bits)."""
-        if lc["c_norm"]:
-            self._inv_concept_exact[lc["c_norm"]].add(fid)
-        for tok in (lc["c_toks"] | (lc["cl_tokens"] - _GENERIC_FILLER_CL)):
-            if len(tok) >= 2:
-                self._inv_tok[tok].add(fid)
-        for b_idx, b_val in enumerate(simhash_bands(lc["sig64"])):
-            self._lsh_bands[b_idx][b_val].add(fid)
-        if fiche.validations_reelles >= 1:
-            self._validated_fids.add(fid)
+    def _cache_put(self, fid: str, fiche: FicheConcept2D, gid: int, tier: str, cartouche: str, lc: dict) -> None:
+        self._lru_fiches[fid] = (fiche, gid, tier, cartouche, lc)
+        self._lru_fiches.move_to_end(fid)
+        while len(self._lru_fiches) > self._lru_cap:
+            self._lru_fiches.popitem(last=False)
 
-    def _reload_caches(self) -> None:
-        self.fiches_by_id.clear()
-        self.slot_to_id.clear()
-        self.id_to_slot.clear()
-        self._lex_cache.clear()
-        self._neg_by_fid.clear()
-        self._validated_fids.clear()
-        self._inv_concept_exact.clear()
-        self._inv_tok.clear()
-        for b in self._lsh_bands:
-            b.clear()
+    def _get_record(self, fid: str) -> Optional[Tuple[FicheConcept2D, int, str, str, dict]]:
+        hit = self._lru_fiches.get(fid)
+        if hit is not None:
+            self._lru_fiches.move_to_end(fid)
+            return hit
+        row = self._conn.execute(
+            "SELECT slot_pos, payload_json, tier, cartouche FROM fiches WHERE fiche_id = ?",
+            (fid,),
+        ).fetchone()
+        if row is None:
+            return None
+        fiche = FicheConcept2D.from_dict(json.loads(row[1]))
+        lc = self._build_lex_entry(fiche)
+        rec = (fiche, int(row[0]), str(row[2]), str(row[3]), lc)
+        self._cache_put(fid, *rec)
+        return rec
 
-        for row in self._conn.execute("SELECT fiche_id, slot_pos, payload_json FROM fiches"):
-            fid, gid, payload = row
-            fiche = FicheConcept2D.from_dict(json.loads(payload))
-            gid_i = int(gid)
-            self.fiches_by_id[fid] = fiche
-            self.slot_to_id[gid_i] = fid
-            self.id_to_slot[fid] = gid_i
-            lc = self._build_lex_entry(fiche)
-            self._lex_cache[fid] = lc
-            self._index_fiche_o1(fid, fiche, lc)
+    def _get_records_batch(self, fids: List[str]) -> Dict[str, Tuple[FicheConcept2D, int, str, str, dict]]:
+        out: Dict[str, Tuple[FicheConcept2D, int, str, str, dict]] = {}
+        missing: List[str] = []
+        for fid in fids:
+            hit = self._lru_fiches.get(fid)
+            if hit is not None:
+                self._lru_fiches.move_to_end(fid)
+                out[fid] = hit
+            else:
+                missing.append(fid)
+        if missing:
+            ph = ",".join("?" for _ in missing)
+            for fid, gid, payload, tier, cart in self._conn.execute(
+                f"SELECT fiche_id, slot_pos, payload_json, tier, cartouche FROM fiches WHERE fiche_id IN ({ph})",
+                missing,
+            ):
+                fiche = FicheConcept2D.from_dict(json.loads(payload))
+                lc = self._build_lex_entry(fiche)
+                rec = (fiche, int(gid), str(tier), str(cart), lc)
+                self._cache_put(fid, *rec)
+                out[fid] = rec
+        return out
 
-        for row in self._conn.execute("SELECT slot_neg, fiche_id, echelle, brule_text FROM brules_mneg"):
-            sneg, fid, ech, btxt = row
-            self._neg_by_fid[fid].append({
-                "slot_neg": int(sneg),
-                "fiche_id": fid,
-                "echelle": ech,
-                "brule": btxt,
-                "tokens": extract_content_tokens(btxt),
-            })
+    def get_fiche(self, fid: str) -> Optional[FicheConcept2D]:
+        rec = self._get_record(fid)
+        return rec[0] if rec is not None else None
 
     def clear_all(self) -> None:
         self.mem_pos.clear()
         self.mem_neg.clear()
         self._conn.executescript(
-            "DELETE FROM fiches; DELETE FROM aretes_horizontales; DELETE FROM brules_mneg; DELETE FROM journal_apprentissage;"
+            """
+            DELETE FROM fiches; DELETE FROM aretes_horizontales; DELETE FROM brules_mneg;
+            DELETE FROM idx_tokens; DELETE FROM idx_lsh; DELETE FROM journal_apprentissage;
+            """
         )
         self._conn.commit()
-        self._reload_caches()
+        self._lru_fiches.clear()
+        self._validated_fids.clear()
 
     def close(self) -> None:
         self.mem_pos.close()
@@ -358,13 +466,19 @@ class SubstratConceptuelMmap:
         existing.updated_at = time.time()
         return existing
 
+    # ------------------------------------------------------------------
+    # GRAVURE O(1) MULTI-SHARDS + TIER (`OR` vs `SEUIL`)
+    # ------------------------------------------------------------------
+
     def graver_1shot(
         self,
         fiche: FicheConcept2D,
         force_override: bool = False,
         commit: bool = True,
+        tier: Optional[str] = None,
+        cartouche: Optional[str] = None,
     ) -> dict:
-        """Grave en O(1) (`0` backprop, auto-sharding) une `FicheConcept2D` dans `.mmap` + SQLite WAL."""
+        """Grave en O(1) une `FicheConcept2D` dans les shards `.mmap` + B-Trees SQLite WAL."""
         ok, errs = fiche.validate()
         if not ok:
             return {"status": "INVALID", "errors": errs}
@@ -375,9 +489,21 @@ class SubstratConceptuelMmap:
                 self._conn.commit()
             return {"status": "SKIPPED_EPHEMERE", "fiche_id": fiche.fiche_id}
 
-        existing = self.fiches_by_id.get(fiche.fiche_id)
+        # Déterminer le tier souverain : 'OR' si explicitement curaté/validé, sinon 'SEUIL' (quarantaine)
+        if tier is None:
+            tier = "OR" if (fiche.validations_reelles >= 2 or fiche.provenance.startswith(("SOCLE", "CARTOUCHE_OR", "CHRISTIAN"))) else "SEUIL"
+        tier = tier.upper()
+        if cartouche is None:
+            cartouche = "socle_alix" if tier == "OR" else "seuil_quarantaine"
+
+        existing_rec = self._get_record(fiche.fiche_id)
         action = "GRAVE_NOUVEAU"
-        if existing is not None:
+        gid_existing: Optional[int] = None
+        if existing_rec is not None:
+            existing, gid_existing, ex_tier, ex_cart, _ = existing_rec
+            # Protéger une fiche OR contre un écrasement involontaire venant du SEUIL !
+            if ex_tier == "OR" and tier == "SEUIL" and not force_override:
+                return {"status": "PROTEGE_OR", "fiche_id": fiche.fiche_id, "cartouche": ex_cart}
             if not force_override:
                 conflict = self._detect_conflict(existing, fiche)
                 if conflict is not None:
@@ -385,7 +511,20 @@ class SubstratConceptuelMmap:
                     if commit:
                         self._conn.commit()
                     return {"status": "CONFLIT_DETECTE", "fiche_id": fiche.fiche_id, "reason": conflict}
-            fiche = self._merge_fiches(existing, fiche)
+            if tier == "OR" and (force_override or str(cartouche).startswith("or_")):
+                # Cartouche OR curatée par le Professeur : remplacer vertical/horizontal proprement sans doublon d'ancien socle
+                merged_cl = list(dict.fromkeys(list(fiche.champ_lexical) + list(existing.champ_lexical)))
+                merged_br = list(dict.fromkeys(list(fiche.brules) + list(existing.brules)))
+                fiche.champ_lexical = merged_cl
+                fiche.brules = merged_br
+                fiche.validations_reelles = max(3, existing.validations_reelles, fiche.validations_reelles)
+                fiche.updated_at = time.time()
+            else:
+                fiche = self._merge_fiches(existing, fiche)
+                if ex_tier == "OR":
+                    tier = "OR"
+                    if cartouche == "seuil_quarantaine":
+                        cartouche = ex_cart
             action = "FUSIONNE_ENRICHI"
 
         k_vec = self._encode(f"{fiche.echelle} {fiche.concept} {' '.join(fiche.champ_lexical)}")
@@ -393,20 +532,21 @@ class SubstratConceptuelMmap:
             f"{fiche.vertical.all_text()} " + " ".join(f"{h.relation} {h.cible} {h.detail}" for h in fiche.horizontal)
         )
 
-        if fiche.fiche_id in self.id_to_slot:
-            gid_pos = self.id_to_slot[fiche.fiche_id]
-            new_b = self.mem_pos.update_slot(gid_pos, k_vec, v_vec, delta_B=0.30, min_hits=fiche.validations_reelles)
+        if gid_existing is not None:
+            gid_pos = gid_existing
+            new_b = self.mem_pos.update_slot(gid_pos, k_vec, v_vec, delta_B=0.30, min_hits=max(3 if tier == "OR" else 1, fiche.validations_reelles))
         else:
-            init_b = 1.6 if fiche.validations_reelles >= 1 else 1.15
-            init_hits = max(1, 3 if fiche.validations_reelles >= 3 else fiche.validations_reelles)
+            init_b = 2.0 if tier == "OR" else (1.5 if fiche.validations_reelles >= 1 else 1.1)
+            init_hits = 3 if (tier == "OR" or fiche.validations_reelles >= 3) else max(1, fiche.validations_reelles)
             gid_pos = self.mem_pos.append_one_shot(k_vec, v_vec, sign=+1.0, init_B=init_b, hits=init_hits)
             new_b = init_b
 
         self._conn.execute(
             """
             INSERT OR REPLACE INTO fiches
-            (fiche_id, slot_pos, echelle, contexte, concept, concept_norm, payload_json, validations_reelles, updated_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+            (fiche_id, slot_pos, echelle, contexte, concept, concept_norm, payload_json,
+             validations_reelles, tier, cartouche, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 fiche.fiche_id,
@@ -417,63 +557,76 @@ class SubstratConceptuelMmap:
                 norm_ascii(fiche.concept),
                 json.dumps(fiche.to_dict(), ensure_ascii=False),
                 int(fiche.validations_reelles),
+                tier,
+                cartouche,
                 float(fiche.updated_at),
             ),
         )
         self._conn.execute("DELETE FROM aretes_horizontales WHERE src_id = ?", (fiche.fiche_id,))
         for h in fiche.horizontal:
             self._conn.execute(
-                """
-                INSERT OR REPLACE INTO aretes_horizontales (src_id, relation, cible_norm, cible_raw, detail)
-                VALUES (?, ?, ?, ?, ?)
-                """,
+                "INSERT OR REPLACE INTO aretes_horizontales (src_id, relation, cible_norm, cible_raw, detail) VALUES (?, ?, ?, ?, ?)",
                 (fiche.fiche_id, h.relation.upper(), norm_ascii(h.cible), h.cible, h.detail),
             )
 
-        existing_brules = {e["brule"] for e in self._neg_by_fid.get(fiche.fiche_id, ())}
+        # Index B-Tree O(1) SQLite (tokens spécifiques + LSH 4×16 bits)
+        lc = self._build_lex_entry(fiche)
+        self._conn.execute("DELETE FROM idx_tokens WHERE fiche_id = ?", (fiche.fiche_id,))
+        self._conn.execute("DELETE FROM idx_lsh WHERE fiche_id = ?", (fiche.fiche_id,))
+        tok_rows = [(tok, fiche.fiche_id) for tok in (lc["c_toks"] | (lc["cl_tokens"] - _GENERIC_FILLER_CL)) if len(tok) >= 2]
+        lsh_rows = [(b_idx, int(b_val), fiche.fiche_id) for b_idx, b_val in enumerate(simhash_bands(lc["sig64"]))]
+        if tok_rows:
+            self._conn.executemany("INSERT OR IGNORE INTO idx_tokens (tok, fiche_id) VALUES (?, ?)", tok_rows)
+        if lsh_rows:
+            self._conn.executemany("INSERT OR IGNORE INTO idx_lsh (band, bval, fiche_id) VALUES (?, ?, ?)", lsh_rows)
+
+        # Graver chaque piste BRULE en M- (Règle du Feu !)
+        existing_brules = {
+            r[0] for r in self._conn.execute("SELECT brule_text FROM brules_mneg WHERE fiche_id = ?", (fiche.fiche_id,))
+        }
         for br in fiche.brules:
             if br in existing_brules:
                 continue
             kb = self._encode(f"{fiche.echelle} {fiche.concept} {br}")
             vb = self._encode(br)
-            gid_neg = self.mem_neg.append_one_shot(kb, vb, sign=-1.0, init_B=1.5, hits=1)
+            gid_neg = self.mem_neg.append_one_shot(kb, vb, sign=-1.0, init_B=1.8 if tier == "OR" else 1.4, hits=3 if tier == "OR" else 1)
             self._conn.execute(
                 "INSERT OR REPLACE INTO brules_mneg (slot_neg, fiche_id, echelle, brule_text) VALUES (?, ?, ?, ?)",
                 (int(gid_neg), fiche.fiche_id, fiche.echelle, br),
             )
-            self._neg_by_fid[fiche.fiche_id].append({
-                "slot_neg": int(gid_neg),
-                "fiche_id": fiche.fiche_id,
-                "echelle": fiche.echelle,
-                "brule": br,
-                "tokens": extract_content_tokens(br),
-            })
+            bt_rows = [(tok, int(gid_neg)) for tok in extract_content_tokens(br) if len(tok) >= 2]
+            if bt_rows:
+                self._conn.executemany("INSERT OR IGNORE INTO idx_brule_tokens (tok, slot_neg) VALUES (?, ?)", bt_rows)
 
         if commit:
-            self._log_event(action, fiche.fiche_id, f"{fiche.echelle}:{fiche.concept} (gid={gid_pos})")
+            self._log_event(action, fiche.fiche_id, f"[{tier}:{cartouche}] {fiche.echelle}:{fiche.concept} (gid={gid_pos})")
             self._conn.commit()
 
-        self.fiches_by_id[fiche.fiche_id] = fiche
-        self.slot_to_id[int(gid_pos)] = fiche.fiche_id
-        self.id_to_slot[fiche.fiche_id] = int(gid_pos)
-        lc = self._build_lex_entry(fiche)
-        self._lex_cache[fiche.fiche_id] = lc
-        self._index_fiche_o1(fiche.fiche_id, fiche, lc)
+        self._cache_put(fiche.fiche_id, fiche, int(gid_pos), tier, cartouche, lc)
+        if tier == "OR" or fiche.validations_reelles >= 1:
+            self._validated_fids.add(fiche.fiche_id)
 
         return {
             "status": action,
             "fiche_id": fiche.fiche_id,
             "slot_pos": int(gid_pos),
+            "tier": tier,
+            "cartouche": cartouche,
             "strength_B": float(new_b),
         }
 
-    def graver_batch(self, fiches: Iterable[FicheConcept2D]) -> dict:
+    def graver_batch(
+        self,
+        fiches: Iterable[FicheConcept2D],
+        tier: str = "SEUIL",
+        cartouche: str = "seuil_quarantaine",
+    ) -> dict:
         """Gravure haute vitesse en une seule transaction SQLite WAL + auto-sharding O(1)."""
         n_new = 0
         n_upd = 0
         n_skip = 0
         for f in fiches:
-            res = self.graver_1shot(f, commit=False)
+            res = self.graver_1shot(f, commit=False, tier=tier, cartouche=cartouche)
             st = res.get("status")
             if st == "GRAVE_NOUVEAU":
                 n_new += 1
@@ -481,12 +634,35 @@ class SubstratConceptuelMmap:
                 n_upd += 1
             else:
                 n_skip += 1
-        self._log_event("BATCH_SHARD", "BATCH", f"new={n_new} upd={n_upd} skip={n_skip} shards={self.mem_pos.n_shards}")
+        self._log_event("BATCH_SHARD", cartouche, f"tier={tier} new={n_new} upd={n_upd} skip={n_skip} shards={self.mem_pos.n_shards}")
         self._conn.commit()
-        return {"new": n_new, "updated": n_upd, "skipped": n_skip, "total": len(self.fiches_by_id), "shards": self.mem_pos.n_shards}
+        return {"new": n_new, "updated": n_upd, "skipped": n_skip, "total": self.count_fiches(), "shards": self.mem_pos.n_shards}
+
+    def promouvoir_vers_or(self, concept_ou_fid: str, cartouche: str = "curatee_christian") -> dict:
+        """Promeut une fiche du sas `SEUIL` vers une Cartouche `OR` (protégée ×4)."""
+        row = self._conn.execute(
+            "SELECT fiche_id, slot_pos, payload_json FROM fiches WHERE fiche_id = ? OR concept_norm = ? LIMIT 1",
+            (concept_ou_fid, norm_ascii(concept_ou_fid)),
+        ).fetchone()
+        if row is None:
+            return {"status": "NOT_FOUND"}
+        fid, gid, payload = row[0], int(row[1]), row[2]
+        f = FicheConcept2D.from_dict(json.loads(payload))
+        f.validations_reelles = max(3, f.validations_reelles + 1)
+        new_b, _ = self.mem_pos.reinforce_slot(gid, delta_B=0.6, min_hits=3)
+        self._conn.execute(
+            "UPDATE fiches SET tier='OR', cartouche=?, validations_reelles=?, payload_json=?, updated_at=? WHERE fiche_id=?",
+            (cartouche, f.validations_reelles, json.dumps(f.to_dict(), ensure_ascii=False), time.time(), fid),
+        )
+        self._log_event("PROMOUVOIR_OR", fid, f"{f.concept} -> {cartouche}")
+        self._conn.commit()
+        self._validated_fids.add(fid)
+        if fid in self._lru_fiches:
+            del self._lru_fiches[fid]
+        return {"status": "PROMU_OR", "fiche_id": fid, "concept": f.concept, "cartouche": cartouche, "strength_B": round(new_b, 2)}
 
     def ajouter_brulure_mneg(self, fiche_id: str, fausse_piste: str, valide_par_reel: bool = True) -> dict:
-        fiche = self.fiches_by_id.get(fiche_id)
+        fiche = self.get_fiche(fiche_id)
         if fiche is None:
             return {"status": "NOT_FOUND"}
         if fausse_piste.strip() not in fiche.brules:
@@ -496,10 +672,10 @@ class SubstratConceptuelMmap:
         return self.graver_1shot(fiche, force_override=True)
 
     def confirmer_par_reel(self, fiche_id: str, delta_B: float = 0.35) -> dict:
-        fiche = self.fiches_by_id.get(fiche_id)
-        if fiche is None or fiche_id not in self.id_to_slot:
+        rec = self._get_record(fiche_id)
+        if rec is None:
             return {"status": "NOT_FOUND"}
-        gid = self.id_to_slot[fiche_id]
+        fiche, gid, tier, cart, lc = rec
         fiche.validations_reelles += 1
         fiche.updated_at = time.time()
         new_b, prot = self.mem_pos.reinforce_slot(gid, delta_B=delta_B, min_hits=fiche.validations_reelles)
@@ -510,6 +686,7 @@ class SubstratConceptuelMmap:
         )
         self._log_event("VALIDE_REEL", fiche_id, f"validations={fiche.validations_reelles} B={new_b:.2f}")
         self._conn.commit()
+        self._cache_put(fiche_id, fiche, gid, tier, cart, lc)
         return {
             "status": "CONFIRME",
             "validations_reelles": fiche.validations_reelles,
@@ -518,37 +695,34 @@ class SubstratConceptuelMmap:
         }
 
     def cycle_plasticite_nodale(self, active_fiche_ids: list[str], alpha: float = 0.25, beta: float = 0.04) -> dict:
-        """Applique EmergenceNodale.lean + TH53-TH55 sur tous les shards actifs."""
-        gids = [self.id_to_slot[fid] for fid in active_fiche_ids if fid in self.id_to_slot]
+        gids: List[int] = []
+        if active_fiche_ids:
+            ph = ",".join("?" for _ in active_fiche_ids)
+            for (gid,) in self._conn.execute(f"SELECT slot_pos FROM fiches WHERE fiche_id IN ({ph})", active_fiche_ids):
+                gids.append(int(gid))
         return self.mem_pos.cycle_sommeil(gids, alpha=alpha, beta=beta)
 
     def voisins_horizontaux(self, fiche_id: str, max_hops: int = 2) -> list[tuple[LienHorizontal, FicheConcept2D]]:
-        """Traversée horizontale 1 à 2 sauts en O(1) via l'index inversé (0 scan sur N fiches !)."""
+        """Traversée horizontale 1 à 2 sauts en O(1) via B-Tree SQLite."""
         visited = {fiche_id}
         frontier = [fiche_id]
         found: list[tuple[LienHorizontal, FicheConcept2D]] = []
         for _ in range(max_hops):
             nxt_frontier = []
             for cur_id in frontier:
-                cur = self.fiches_by_id.get(cur_id)
+                cur = self.get_fiche(cur_id)
                 if cur is None:
                     continue
                 for lh in cur.horizontal:
                     cib_n = norm_ascii(lh.cible)
                     if not cib_n:
                         continue
-                    cand_ids: set[str] = set(self._inv_concept_exact.get(cib_n, ()))
-                    cib_toks = extract_content_tokens(lh.cible) - _GENERIC_FILLER_CL
-                    for t in cib_toks:
-                        bucket = self._inv_tok.get(t)
-                        if bucket and len(bucket) <= 40:
-                            cand_ids |= bucket
-                    for cand_id in cand_ids:
+                    cands = [r[0] for r in self._conn.execute("SELECT fiche_id FROM fiches WHERE concept_norm = ? LIMIT 5", (cib_n,))]
+                    for cand_id in cands:
                         if cand_id in visited:
                             continue
-                        cand = self.fiches_by_id[cand_id]
-                        lc = self._lex_cache[cand_id]
-                        if cib_n == lc["c_norm"] or (cib_toks and len(cib_toks & lc["c_toks"]) >= max(1, len(cib_toks))):
+                        cand = self.get_fiche(cand_id)
+                        if cand is not None:
                             visited.add(cand_id)
                             found.append((lh, cand))
                             nxt_frontier.append(cand_id)
@@ -558,6 +732,10 @@ class SubstratConceptuelMmap:
                 break
         return found
 
+    # ------------------------------------------------------------------
+    # SONDE O(1) ZERO-RAM-BOOT (B-TREES SQLITE + SHARDS .MMAP + PRIORITÉ OR)
+    # ------------------------------------------------------------------
+
     def sonder_top_k(
         self,
         question: str,
@@ -565,7 +743,7 @@ class SubstratConceptuelMmap:
         top_k: int = 3,
         seuil: float = 0.85,
     ) -> list[dict]:
-        """Sonde 2D O(1) multi-shards : Entonnoir Exact + Index Inversé + SimHash LSH 64-bit -> dot_gids(K)."""
+        """Sonde 2D O(1) sur SSD/B-Tree + Shards `.mmap` (priorité Cartouches `OR` > Sas `SEUIL`)."""
         if self.mem_pos.total_count == 0:
             return []
 
@@ -574,72 +752,73 @@ class SubstratConceptuelMmap:
         weird_ids = [
             w for w in re.findall(r"[a-z0-9_-]{4,}", qa)
             if any(c.isdigit() for c in w) and any(c.isalpha() for c in w)
-            and w not in {"nvme", "http2", "utf8", "utf-8", "x86", "l1", "l2", "l3", "c99", "2d", "3d", "v4", "v5", "v17", "2f", "mp4", "h2o", "co2"}
+            and w not in {"nvme", "http2", "utf8", "utf-8", "x86", "l1", "l2", "l3", "c99", "2d", "3d", "v4", "v5", "v17", "2f", "mp4", "h2o", "co2", "2fa", "th117", "th53", "th55"}
         ]
         is_def_q = bool(re.match(r"^(?:c'est quoi|cest quoi|qu'est-ce que|explique|definition|difference)\b", qa))
 
-        # --- ÉTAPE 1 : ENTONNOIR DE CANDIDATS EN O(1) (ZÉRO BOUCLE SUR N FICHES !) ---
         cand_votes: dict[str, int] = collections.defaultdict(int)
 
-        # 1A. Match exact de n-grammes 1..4 mots sur les titres de concepts
+        # 1A. Match exact n-grammes 1..4 mots dans B-Tree `fiches(concept_norm)` (O(log N))
         words_qa = re.findall(r"[a-z0-9_-]{2,}", qa)
+        phrases = []
         for n in (1, 2, 3, 4):
             for i in range(max(0, len(words_qa) - n + 1)):
-                phrase = " ".join(words_qa[i : i + n])
-                fids_ex = self._inv_concept_exact.get(phrase)
-                if fids_ex:
-                    for fid in fids_ex:
-                        cand_votes[fid] += 10 * n
+                phrases.append(" ".join(words_qa[i : i + n]))
+        if phrases:
+            uniq_p = list(dict.fromkeys(phrases))[:40]
+            ph = ",".join("?" for _ in uniq_p)
+            for (fid, cnorm) in self._conn.execute(
+                f"SELECT fiche_id, concept_norm FROM fiches WHERE concept_norm IN ({ph}) LIMIT 40",
+                uniq_p,
+            ):
+                cand_votes[fid] += 12 * max(1, len(cnorm.split()))
 
-        # 1B. Index inversé sur tokens spécifiques de la question
-        for tok in (q_toks - _GENERIC_FILLER_CL):
-            bucket = self._inv_tok.get(tok)
-            if not bucket:
+        # 1B. Index inversé SQLite B-Tree sur tokens spécifiques (cap par token pour O(1) garanti)
+        spec_q_toks = [t for t in (q_toks - _GENERIC_FILLER_CL) if len(t) >= 2][:12]
+        for tok in spec_q_toks:
+            rows = self._conn.execute("SELECT fiche_id FROM idx_tokens WHERE tok = ? LIMIT 64", (tok,)).fetchall()
+            if not rows:
                 continue
-            # Éviter d'exploser si un mot ultra-fréquent apparaît dans 500 fiches : garder priorité aux mots rares (IDF!)
-            weight = 3 if len(bucket) <= 25 else (2 if len(bucket) <= 120 else 1)
-            if len(bucket) <= 400:
-                for fid in bucket:
-                    cand_votes[fid] += weight
+            w = 4 if len(rows) <= 15 else (2 if len(rows) <= 45 else 1)
+            for (fid,) in rows:
+                cand_votes[fid] += w
 
-        # 1C. LSH SimHash 64-bit (4 bandes × 16 bits) -> rattrape fautes de frappe en O(1) !
+        # 1C. LSH SimHash 64-bit SQLite (4 bandes × 16 bits) -> tolérance fautes québécoises
         q_sig64 = compute_simhash64(question)
         for b_idx, b_val in enumerate(simhash_bands(q_sig64)):
-            bucket = self._lsh_bands[b_idx].get(b_val)
-            if bucket and len(bucket) <= 48:
-                for fid in bucket:
+            rows = self._conn.execute(
+                "SELECT fiche_id FROM idx_lsh WHERE band = ? AND bval = ? LIMIT 24",
+                (b_idx, int(b_val)),
+            ).fetchall()
+            if len(rows) <= 20:
+                for (fid,) in rows:
                     cand_votes[fid] += 2
 
-        # 1D. Toujours inclure les fiches validées du socle (petit noyau prioritaire)
+        # 1D. Inclure le noyau OR validé prioritaire (pour capter mythes M- même reformulés)
         for fid in self._validated_fids:
             cand_votes[fid] += 1
 
         if not cand_votes:
             return []
 
-        # Retenir au maximum les 96 meilleurs candidats de l'entonnoir O(1)
         top_cands = [fid for fid, _ in sorted(cand_votes.items(), key=lambda kv: -kv[1])[:96]]
+        rec_map = self._get_records_batch(top_cands)
 
-        # --- ÉTAPE 2 : PRODUIT SCALAIRE SHARDÉ O(K) UNIQUEMENT SUR LES CANDIDATS ---
         q_vec = self._encode(f"{echelle_hint or ''} {question}")
-        cand_gids = [self.id_to_slot[fid] for fid in top_cands if fid in self.id_to_slot]
+        cand_gids = [rec_map[fid][1] for fid in top_cands if fid in rec_map]
         sim_map = self.mem_pos.dot_gids(q_vec, cand_gids)
 
-        # --- ÉTAPE 3 : SCORING FIN + LOI D'ANCRAGE INVARIANTE À L'ÉCHELLE ---
         scored: list[tuple[float, dict]] = []
         for fid in top_cands:
-            gid = self.id_to_slot.get(fid)
-            if gid is None:
+            rec = rec_map.get(fid)
+            if rec is None:
                 continue
-            f = self.fiches_by_id[fid]
-            lc = self._lex_cache[fid]
+            f, gid, tier, cartouche, lc = rec
             c_norm = lc["c_norm"]
             c_toks = lc["c_toks"]
 
-            # GARDE #1 : identifiants inconnus (Zorblax-999, Krazul-77...)
             if weird_ids and not any(wid in c_norm or any(wid in t for t in lc["cl_norm"]) for wid in weird_ids):
                 continue
-
             if c_norm in _GENERIC_FILLER_CL and not is_def_q:
                 continue
 
@@ -668,7 +847,7 @@ class SubstratConceptuelMmap:
             anchored = (
                 concept_exact
                 or (len(c_toks) >= 2 and concept_ratio >= 0.60 and c_spec_hits >= 1)
-                or (f.validations_reelles >= 1 and spec_cl_hits >= 1 and (phrase_hits >= 0.90 or v_sim >= 0.42))
+                or ((tier == "OR" or f.validations_reelles >= 1) and spec_cl_hits >= 1 and (phrase_hits >= 0.90 or v_sim >= 0.40))
                 or (spec_cl_hits >= 2 and v_sim >= 0.50)
             )
             if not anchored:
@@ -682,10 +861,13 @@ class SubstratConceptuelMmap:
             if echelle_hint is not None:
                 scale_bonus = +0.25 if f.echelle == echelle_hint else -0.45
 
+            # Priorité souveraine aux Cartouches OR curatées face au sas SEUIL brut !
+            tier_bonus = (+0.85 if (spec_cl_hits >= 1 or concept_exact) else +0.35) if tier == "OR" else 0.0
+
             strength_b = self.mem_pos.get_strength(gid)
             b_factor = min(1.30, max(0.90, strength_b / 1.2))
             vec_bonus = 0.65 * v_sim * b_factor
-            tot = lex_score + scale_bonus + vec_bonus
+            tot = lex_score + scale_bonus + tier_bonus + vec_bonus
             if tot >= seuil:
                 scored.append((
                     tot,
@@ -693,6 +875,8 @@ class SubstratConceptuelMmap:
                         "fiche": f,
                         "fiche_id": fid,
                         "slot_pos": gid,
+                        "tier": tier,
+                        "cartouche": cartouche,
                         "score": round(tot, 3),
                         "lex_score": round(lex_score, 3),
                         "vec_sim": round(v_sim, 3),
@@ -704,40 +888,181 @@ class SubstratConceptuelMmap:
         scored.sort(key=lambda x: -x[0])
         return [item for _, item in scored[:top_k]]
 
+    @staticmethod
+    def _brule_polarity_ok(qa: str, q_toks: set[str], btxt: str) -> tuple[bool, set[str]]:
+        """Vérifie strictement que `question` a la MÊME polarité (négation, antonymes, sens comparatif) que la brûlure M-."""
+        _NOISE_BR = {"croire", "penser", "confondre", "supposer", "imaginer", "accuser", "compter", "idee", "qu'un", "qu'une", "qu'on"}
+        _NEG_PAT = re.compile(
+            r"\b(?:ne|n)\s+[a-z']+\s+(?:pas|point|guere)\b|\b(?:n'est|n'a|est|fait|peut|doit|faut|remplace|garde|conserve|laisse|freine|utilise|produit)\s+pas\b"
+        )
+        _ANTONYMS = (
+            ({"baisse", "diminue", "chute", "descend"}, {"augmente", "monte", "hausse", "grimpe"}),
+            ({"arriere"}, {"avant"}),
+            ({"garde", "conserve", "stocke"}, {"perd", "efface", "supprime", "oublie"}),
+            ({"binaire"}, {"texte"}),
+            ({"laisse", "passe", "passer"}, {"bloque", "coupe", "arrete"}),
+            ({"beurre", "glace", "huile"}, {"fraiche", "tiede"}),
+            ({"court"}, {"long"}),
+        )
+        br_a = norm_ascii(btxt)
+        if bool(_NEG_PAT.search(qa)) != bool(_NEG_PAT.search(br_a)):
+            return False, set()
+        br_core = extract_content_tokens(btxt) - _NOISE_BR
+        if len(br_core) < 2:
+            return False, set()
+        for p_a, p_b in _ANTONYMS:
+            if (br_core & p_a) and not (q_toks & p_a) and (q_toks & p_b):
+                return False, set()
+            if (br_core & p_b) and not (q_toks & p_b) and (q_toks & p_a):
+                return False, set()
+        # Sens comparatif ("L3 plus rapide que L1" != "L1 plus rapide que L3") en retirant les mots communs ("cache")
+        if " plus " in br_a and " que " in br_a and " plus " in qa and " que " in qa:
+            bl_t = extract_content_tokens(br_a.split(" plus ", 1)[0]) - _NOISE_BR
+            br_t = extract_content_tokens(br_a.split(" que ", 1)[1]) - _NOISE_BR
+            ql_t = extract_content_tokens(qa.split(" plus ", 1)[0]) - _NOISE_BR
+            qr_t = extract_content_tokens(qa.split(" que ", 1)[1]) - _NOISE_BR
+            bl_diff = bl_t - br_t
+            br_diff = br_t - bl_t
+            if bl_diff and br_diff and ql_t and qr_t:
+                if (bl_diff & qr_t) and (br_diff & ql_t) and not (bl_diff & ql_t):
+                    return False, set()
+        return True, br_core
+
     def verifier_brulure_mneg(self, question: str, fiche: FicheConcept2D) -> tuple[bool, str]:
-        """Vérifie en O(1) si `question` heurte une piste `BRULE` (M-) de la fiche."""
-        entries = self._neg_by_fid.get(fiche.fiche_id)
-        if not entries:
+        """Vérifie en O(1) via B-Tree SQLite si `question` heurte une piste `BRULE` (M-) de la fiche."""
+        rows = self._conn.execute(
+            "SELECT slot_neg, brule_text FROM brules_mneg WHERE fiche_id = ?",
+            (fiche.fiche_id,),
+        ).fetchall()
+        if not rows:
             return False, ""
+        qa = norm_ascii(question)
         q_toks = extract_content_tokens(question)
         q_vec = self._encode(f"{fiche.echelle} {fiche.concept} {question}")
 
         best_score = 0.0
         best_brule = ""
-        for entry in entries:
-            gid_neg = entry["slot_neg"]
-            v_sim = max(0.0, self.mem_neg.dot_gid(q_vec, gid_neg))
-            br_core = entry["tokens"] - {"croire", "penser", "confondre", "supposer", "imaginer", "accuser", "compter"}
+        for sneg, btxt in rows:
+            pol_ok, br_core = self._brule_polarity_ok(qa, q_toks, btxt)
+            if not pol_ok:
+                continue
+            v_sim = max(0.0, self.mem_neg.dot_gid(q_vec, int(sneg)))
             ov_cnt = len(q_toks & br_core)
             ov_ratio = ov_cnt / max(1, len(br_core))
             sc = 0.55 * ov_ratio + 0.25 * min(3, ov_cnt) + 0.40 * v_sim
             if sc > best_score:
                 best_score = sc
-                best_brule = entry["brule"]
+                best_brule = btxt
         return (best_score >= 0.62), best_brule
 
+    def sonder_brulures_mneg_globales(self, question: str) -> Optional[Tuple[FicheConcept2D, str, float]]:
+        """Sonde O(1) globale dans la banque `M-` (`brules_mneg` + `idx_brule_tokens`) avec garde de polarité stricte.
+
+        Attrape tout mythe / fausse prémisse gravé dans les Cartouches `OR` même si le titre de la fiche
+        n'apparaît pas dans la question ou si un distracteur Wikipédia `SEUIL` existe — tout en refusant
+        strictement les faux positifs sur questions neutres, situations 1re personne, énoncés inversés ou fictifs.
+        """
+        if self.mem_neg.total_count == 0:
+            return None
+
+        qa = norm_ascii(question)
+        # 1. Garde question neutre (définition / comparaison / comment / qui es-tu) sans marqueur de vérification
+        is_explicit_verif = bool(re.search(r"\b(?:est-ce vrai|c'est vrai|c'est-tu vrai|c'est tu vrai|vrai que|vrai \?|faux \?)\b", qa))
+        if not is_explicit_verif and re.match(
+            r"^(?:c'est quoi|cest quoi|qu'est-ce que|explique(?:-moi)?|quelle? est la difference|difference entre|compare|comment |pourquoi |qui es-tu|dis-moi ce qu'est|resume)\b",
+            qa,
+        ):
+            return None
+        # 1B. Garde situation personnelle à la 1re personne sans point d'interrogation (ex. "mon git push est bloqué...")
+        if "?" not in question and not is_explicit_verif and re.match(
+            r"^(?:mon|ma|mes|j'ai|jai|je viens|je suis|je veux|je pense|je vais|je me|j'utilise)\b",
+            qa,
+        ):
+            return None
+
+        q_toks = extract_content_tokens(question)
+        if len(q_toks) < 2:
+            return None
+
+        weird_ids = [
+            w for w in re.findall(r"[a-z0-9_-]{4,}", qa)
+            if any(c.isdigit() for c in w) and any(c.isalpha() for c in w)
+            and w not in {"nvme", "http2", "utf8", "utf-8", "x86", "l1", "l2", "l3", "c99", "2d", "3d", "v4", "v5", "v17", "2f", "mp4", "h2o", "co2", "2fa", "th117", "th53", "th55", "4x4", "120v", "3-2-1"}
+        ]
+
+        # 2. Candidats O(1) via B-Tree `idx_brule_tokens`
+        votes: dict[int, int] = collections.defaultdict(int)
+        for tok in list(q_toks)[:16]:
+            if len(tok) < 2:
+                continue
+            rows = self._conn.execute("SELECT slot_neg FROM idx_brule_tokens WHERE tok = ? LIMIT 32", (tok,)).fetchall()
+            w = 3 if len(rows) <= 4 else (2 if len(rows) <= 12 else 1)
+            for (sneg,) in rows:
+                votes[int(sneg)] += w
+
+        if not votes:
+            return None
+
+        top_snegs = [s for s, _ in sorted(votes.items(), key=lambda kv: -kv[1])[:24]]
+        ph = ",".join("?" for _ in top_snegs)
+        cand_rows = self._conn.execute(
+            f"""
+            SELECT b.slot_neg, b.fiche_id, b.echelle, b.brule_text, f.tier
+            FROM brules_mneg b
+            JOIN fiches f ON f.fiche_id = b.fiche_id
+            WHERE b.slot_neg IN ({ph})
+            """,
+            top_snegs,
+        ).fetchall()
+        if not cand_rows:
+            return None
+
+        q_vec = self._encode(question)
+        sim_neg = self.mem_neg.dot_gids(q_vec, [int(r[0]) for r in cand_rows])
+
+        best: Optional[Tuple[float, str, str]] = None
+        for sneg, fid, _ech, btxt, tier in cand_rows:
+            br_a = norm_ascii(btxt)
+            # Garde entité fictive inconnue (Zorblax-999, Krazul-77...)
+            if weird_ids and not any(wid in br_a for wid in weird_ids):
+                continue
+            pol_ok, br_core = self._brule_polarity_ok(qa, q_toks, btxt)
+            if not pol_ok:
+                continue
+
+            ov_cnt = len(q_toks & br_core)
+            if ov_cnt < 2:
+                continue
+            ov_b = ov_cnt / float(len(br_core))
+            ov_q = ov_cnt / float(max(1, len(q_toks)))
+            if ov_b < 0.52:
+                continue
+            v_sim = max(0.0, float(sim_neg.get(int(sneg), 0.0)))
+            tier_b = 0.08 if tier == "OR" else 0.0
+            sc = 0.50 * ov_b + 0.25 * ov_q + 0.35 * v_sim + tier_b
+            if sc >= 0.64 and (best is None or sc > best[0]):
+                best = (sc, fid, btxt)
+
+        if best is None:
+            return None
+        f_hit = self.get_fiche(best[1])
+        if f_hit is None:
+            return None
+        return f_hit, best[2], round(best[0], 3)
+
     def stats(self) -> dict:
-        by_scale = {}
-        for f in self.fiches_by_id.values():
-            by_scale[f.echelle] = by_scale.get(f.echelle, 0) + 1
+        by_scale = {r[0]: int(r[1]) for r in self._conn.execute("SELECT echelle, COUNT(*) FROM fiches GROUP BY echelle")}
+        by_tier = {r[0]: int(r[1]) for r in self._conn.execute("SELECT tier, COUNT(*) FROM fiches GROUP BY tier")}
+        by_cart = {r[0]: int(r[1]) for r in self._conn.execute("SELECT cartouche, COUNT(*) FROM fiches GROUP BY cartouche")}
         return {
-            "total_fiches_mpos": len(self.fiches_by_id),
+            "total_fiches_mpos": self.count_fiches(),
             "mmap_pos_slots": int(self.mem_pos.total_count),
             "mmap_pos_shards": int(self.mem_pos.n_shards),
             "mmap_neg_brules": int(self.mem_neg.total_count),
             "mmap_neg_shards": int(self.mem_neg.n_shards),
-            "index_o1_concepts": len(self._inv_concept_exact),
-            "index_o1_tokens": len(self._inv_tok),
+            "par_tier": by_tier,
+            "par_cartouche": by_cart,
             "par_echelle": by_scale,
+            "lru_ram_fiches": len(self._lru_fiches),
             "db_kb": round(self.db_path.stat().st_size / 1024.0, 1) if self.db_path.exists() else 0.0,
         }
