@@ -53,6 +53,7 @@ _ZOOM_INDICES: dict[str, tuple[str, ...]] = {
         "consolidation mnemonique", "fonds d'urgence", "coussin d'urgence", "bourse",
         "placements", "epargne", "argent", "match", "canadiens", "score", "hockey", "sport",
         "stress", "habitude", "procrastin", "relation", "conflit", "famille", "manger",
+        "inconnu", "explorer l'inconnu", "inconnu reel", "double regard", "cloture", "kairos", "poesie", "alexandrin", "sonnet",
     ),
     "MACRO": (
         "inflation", "taux directeur", "banque centrale", "credit", "prix", "economie",

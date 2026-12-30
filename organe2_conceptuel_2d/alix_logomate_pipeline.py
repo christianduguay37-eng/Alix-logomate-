@@ -59,6 +59,10 @@ from memoire_procedurale_mmap import MemoireProceduraleMmap
 from meta_apprenant_0token import MetaApprenant0Token
 from mmap_conceptuel_2d import SubstratConceptuelMmap
 from moteur_agentif_th117 import MoteurAgentifTH117
+from moteur_exploration_innovation_0token import (
+    ExplorateurInconnu0Token,
+    MoteurInnovation6Paliers0Token,
+)
 from moteur_graphe_multihop_0token import MoteurGrapheMultiHop
 from moteur_raisonnement_2d import (
     ChaineRaisonnement2D,
@@ -283,6 +287,8 @@ class AlixLogomatePipeline:
         self.moteur_multihop = MoteurGrapheMultiHop(substrat_2d)
         self.moteur_agentif = MoteurAgentifTH117(self.executeur_pc)
         self.atelier_poesie = AtelierPoesie0Token()
+        self.explorateur_inconnu = ExplorateurInconnu0Token()
+        self.moteur_innovation_6p = MoteurInnovation6Paliers0Token()
 
         # Handles des organes Amont 0-token
         self._lmh_normalize = None
@@ -791,6 +797,39 @@ class AlixLogomatePipeline:
                     "poesie_mode": res_poe["mode"],
                     "data": res_poe.get("data") or {},
                 },
+            )
+
+        # 1G-ter. Exploration de l'Inconnu & Innovation en 6 Paliers (Méthode Christian Duguay · 0 token · Live 1M+)
+        res_innov = self.moteur_innovation_6p.executer(raw_q, substrat_2d=self.substrat_2d)
+        if res_innov is not None:
+            return PreuveAmont(
+                question_brute=raw_q,
+                question_normalisee=q_norm,
+                registre_qc=registre,
+                organe_source=f"Moteur_Innovation_6Paliers/{res_innov['mode']}",
+                statut="PROUVE",
+                signe_logique=1,
+                synthese_niveau0=res_innov["synthese"],
+                faits_prouves=res_innov.get("faits") or [],
+                alertes_lucifer=alertes_in,
+                elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                details={"operationnel_verbatim": True, "innovation_data": res_innov.get("data") or {}},
+            )
+
+        res_expl = self.explorateur_inconnu.executer(raw_q, substrat_2d=self.substrat_2d)
+        if res_expl is not None:
+            return PreuveAmont(
+                question_brute=raw_q,
+                question_normalisee=q_norm,
+                registre_qc=registre,
+                organe_source=f"Explorateur_Inconnu_0Token/{res_expl['mode']}",
+                statut="PROUVE",
+                signe_logique=1,
+                synthese_niveau0=res_expl["synthese"],
+                faits_prouves=res_expl.get("faits") or [],
+                alertes_lucifer=alertes_in,
+                elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                details={"operationnel_verbatim": True, "exploration_data": res_expl.get("data") or {}},
             )
 
         # 1H. Sculpteur 3D Three.js de la Salle d'Alix (0 token · Code Three.js réel validé par sandbox TH117)
