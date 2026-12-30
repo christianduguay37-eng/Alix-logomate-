@@ -296,22 +296,34 @@ class ShardedHopfieldMmap:
         return out
 
     def cycle_sommeil(self, active_gids: Iterable[int], alpha: float = 0.25, beta: float = 0.04) -> Dict[str, int]:
-        """Loi d'EmergenceNodale.lean + TH53-TH55 : renforce les actifs, refroidit le bruit, protège x4 si hits>=3."""
+        """Loi d'EmergenceNodale.lean + TH53-TH55 en O(K) : renforce les actifs touchés sans scanner 250 shards à chaque question !"""
         active_by_shard: Dict[int, List[int]] = {}
         for g in active_gids:
             sid, idx = unpack_gid(g)
             active_by_shard.setdefault(sid, []).append(idx)
         n_protected = 0
         n_cooled = 0
-        for sid, sh in self.shards.items():
-            cnt = sh.count
-            if cnt == 0:
+        # Si plus de 4 shards, appliquer la plasticité ciblée O(K) uniquement sur les shards actifs (le refroidissement global appartient au Sommeil Circadien).
+        target_sids = list(active_by_shard.keys()) if self.n_shards > 4 else list(self.shards.keys())
+        for sid in target_sids:
+            sh = self._get_existing_shard(sid)
+            if sh is None or sh.count == 0:
                 continue
-            rho = np.zeros(cnt, dtype=np.float32)
-            for idx in active_by_shard.get(sid, ()):
-                if idx < cnt:
-                    rho[idx] = 1.0
-            sh.plasticite_nodale(rho, alpha=alpha, beta=beta, dt=1.0)
-            n_protected += int(np.sum(sh.hits[:cnt] >= 3))
-            n_cooled += int(np.sum(sh.strengths[:cnt] < 0.40))
-        return {"shards": len(self.shards), "total_slots": self.total_count, "proteges_x4": n_protected, "refroidis": n_cooled}
+            cnt = sh.count
+            if self.n_shards > 4:
+                for idx in active_by_shard.get(sid, ()):
+                    if idx < cnt:
+                        sh.hits[idx] = int(sh.hits[idx]) + 1
+                        sh.strengths[idx] = min(4.0, float(sh.strengths[idx]) + float(alpha))
+                        sh._flush_slot(idx)
+                        if sh.hits[idx] >= 3:
+                            n_protected += 1
+            else:
+                rho = np.zeros(cnt, dtype=np.float32)
+                for idx in active_by_shard.get(sid, ()):
+                    if idx < cnt:
+                        rho[idx] = 1.0
+                sh.plasticite_nodale(rho, alpha=alpha, beta=beta, dt=1.0)
+                n_protected += int(np.sum(sh.hits[:cnt] >= 3))
+                n_cooled += int(np.sum(sh.strengths[:cnt] < 0.40))
+        return {"shards": self.n_shards, "total_slots": self.total_count, "proteges_x4": n_protected, "refroidis": n_cooled}

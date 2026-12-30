@@ -152,9 +152,9 @@ class CycleSommeilLogomate:
                 dst_conn.close()
             if not dst_path.exists() or dst_path.stat().st_size < 4096:
                 return None
-            # Rotation propre : conserver N instantanés (auto-réduit à 2 si base > 250 Mo pour préserver le SSD)
+            # Rotation propre : conserver N instantanés (2 si > 250 Mo, 1 si > 1 Go pour préserver le SSD au million !)
             db_mb = dst_path.stat().st_size / (1024 * 1024)
-            keep_n = 2 if db_mb > 250.0 else self.max_backups
+            keep_n = 1 if db_mb > 1000.0 else (2 if db_mb > 250.0 else self.max_backups)
             baks = sorted(backup_dir.glob("alix_graphe_2d.*.bak.sqlite"))
             for old in baks[: max(0, len(baks) - keep_n)]:
                 try:

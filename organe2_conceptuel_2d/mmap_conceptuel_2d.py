@@ -31,13 +31,16 @@ from typing import Callable, Dict, Iterable, List, Optional, Tuple
 
 import numpy as np
 
+_HERE = pathlib.Path(__file__).resolve().parent
+if str(_HERE) in sys.path:
+    sys.path.remove(str(_HERE))
+sys.path.insert(0, str(_HERE))
 for _cand in (
-    pathlib.Path(__file__).resolve().parent,
     pathlib.Path(r"C:\Alix\Alix_Nodal_Net"),
     pathlib.Path("/content/drive/MyDrive/Alix_Nodal_Net"),
 ):
     if _cand.exists() and str(_cand) not in sys.path:
-        sys.path.insert(0, str(_cand))
+        sys.path.append(str(_cand))
 
 from alix_2d_schema import (
     ECHELLES,
@@ -92,7 +95,7 @@ def extract_content_tokens(txt: str) -> set[str]:
 
 
 def _whole_term_in(term: str, text_ascii: str) -> bool:
-    if not term:
+    if not term or term not in text_ascii:
         return False
     return bool(re.search(rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])", text_ascii))
 
@@ -114,16 +117,25 @@ class MorphoLexicalEncoder256:
             v = np.zeros(self.dim, dtype=np.float32)
             v[0] = 1.0
             return v
-        vec = np.zeros(self.dim, dtype=np.float32)
-        for tok in extract_content_tokens(asc):
-            b = zlib.crc32(f"W:{tok}".encode("utf-8")) % self._n_buckets
-            vec += 2.0 * self._proj[b]
+        toks = extract_content_tokens(asc)
+        if not toks:
+            v = np.zeros(self.dim, dtype=np.float32)
+            v[0] = 1.0
+            return v
+        nb = self._n_buckets
+        w_idx: List[int] = []
+        g_idx: List[int] = []
+        for tok in toks:
+            w_idx.append(zlib.crc32(f"W:{tok}".encode("utf-8")) % nb)
             padded = f"^{tok}$"
+            plen = len(padded)
             for n in (3, 4):
-                for i in range(max(0, len(padded) - n + 1)):
-                    ng = padded[i : i + n]
-                    bn = zlib.crc32(f"G:{ng}".encode("utf-8")) % self._n_buckets
-                    vec += 0.35 * self._proj[bn]
+                if plen >= n:
+                    for i in range(plen - n + 1):
+                        g_idx.append(zlib.crc32(f"G:{padded[i : i + n]}".encode("utf-8")) % nb)
+        vec = 2.0 * self._proj[w_idx].sum(axis=0, dtype=np.float32)
+        if g_idx:
+            vec += 0.35 * self._proj[g_idx].sum(axis=0, dtype=np.float32)
         norm = float(np.linalg.norm(vec))
         if norm < 1e-8:
             vec[0] = 1.0
@@ -650,6 +662,85 @@ class SubstratConceptuelMmap:
             "strength_B": float(new_b),
         }
 
+    def graver_lot_rapide_seuil(
+        self,
+        items: Sequence[Tuple[str, FicheConcept2D]],
+    ) -> Dict[str, int]:
+        """Gravure massive O(1) en lot SQLite `executemany` pour fiches SEUIL neuves (prêt 1 000 000+ fiches !).
+
+        Respecte strictement :
+          - `FicheConcept2D.validate()`
+          - Verrou `PROTEGE_OR` (aucune fiche `OR` jamais écrasée)
+          - Vecteurs `.mmap` shardés + B-Trees `fiches`, `aretes_horizontales`, `idx_tokens`, `idx_lsh` identiques.
+        """
+        fiches_rows: List[Tuple[Any, ...]] = []
+        aretes_rows: List[Tuple[Any, ...]] = []
+        tok_rows: List[Tuple[str, str]] = []
+        lsh_rows: List[Tuple[int, int, str]] = []
+        n_new = 0
+        n_skip = 0
+        n_or_prot = 0
+        now_ts = time.time()
+
+        for cartouche, fiche in items:
+            if fiche.fiche_id in self._validated_fids:
+                n_or_prot += 1
+                continue
+            ok, _ = fiche.validate()
+            if not ok or fiche.stockage == "EPHEMERE" or fiche.contexte == "EPHEMERE":
+                n_skip += 1
+                continue
+            k_vec = self._encode(f"{fiche.echelle} {fiche.concept} {' '.join(fiche.champ_lexical)}")
+            v_vec = self._encode(
+                f"{fiche.vertical.all_text()} " + " ".join(f"{h.relation} {h.cible} {h.detail}" for h in fiche.horizontal)
+            )
+            gid_pos = self.mem_pos.append_one_shot(k_vec, v_vec, sign=+1.0, init_B=1.5, hits=1)
+            fid = fiche.fiche_id
+            fiches_rows.append((
+                fid,
+                int(gid_pos),
+                fiche.echelle,
+                fiche.contexte,
+                fiche.concept,
+                norm_ascii(fiche.concept),
+                json.dumps(fiche.to_dict(), ensure_ascii=False),
+                int(fiche.validations_reelles),
+                "SEUIL",
+                cartouche,
+                float(fiche.updated_at or now_ts),
+            ))
+            for h in fiche.horizontal:
+                aretes_rows.append((fid, h.relation.upper(), norm_ascii(h.cible), h.cible, h.detail))
+            lc = self._build_lex_entry(fiche, compute_sig=True)
+            for tok in (lc["c_toks"] | (lc["cl_tokens"] - _GENERIC_FILLER_CL)):
+                if len(tok) >= 2:
+                    tok_rows.append((tok, fid))
+            for b_idx, b_val in enumerate(simhash_bands(lc["sig64"])):
+                lsh_rows.append((b_idx, int(b_val), fid))
+            n_new += 1
+
+        if fiches_rows:
+            self._conn.executemany(
+                """
+                INSERT OR IGNORE INTO fiches
+                (fiche_id, slot_pos, echelle, contexte, concept, concept_norm, payload_json,
+                 validations_reelles, tier, cartouche, updated_at)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """,
+                fiches_rows,
+            )
+        if aretes_rows:
+            self._conn.executemany(
+                "INSERT OR IGNORE INTO aretes_horizontales (src_id, relation, cible_norm, cible_raw, detail) VALUES (?, ?, ?, ?, ?)",
+                aretes_rows,
+            )
+        if tok_rows:
+            self._conn.executemany("INSERT OR IGNORE INTO idx_tokens (tok, fiche_id) VALUES (?, ?)", tok_rows)
+        if lsh_rows:
+            self._conn.executemany("INSERT OR IGNORE INTO idx_lsh (band, bval, fiche_id) VALUES (?, ?, ?)", lsh_rows)
+        self._conn.commit()
+        return {"new": n_new, "skipped": n_skip, "proteges_or": n_or_prot}
+
     def graver_batch(
         self,
         fiches: Iterable[FicheConcept2D],
@@ -846,13 +937,15 @@ class SubstratConceptuelMmap:
         if not cand_votes:
             return []
 
-        # Prioriser les candidats OR + meilleurs votes SEUIL (cap 40 -> 3x plus rapide sur SSD à 240k-1M fiches !)
+        # Prioriser les candidats OR + meilleurs votes SEUIL (cap 24 si exact hit, 36 sinon -> ultra-rapide au million !)
+        has_exact_hit = any(v >= 12 for v in cand_votes.values())
+        cand_cap = 24 if has_exact_hit else 36
         top_cands = [
             fid
             for fid, _ in sorted(
                 cand_votes.items(),
                 key=lambda kv: (-(kv[1] + (8 if kv[0] in self._validated_fids else 0)), -kv[1]),
-            )[:40]
+            )[:cand_cap]
         ]
         rec_map = self._get_records_batch(top_cands)
 

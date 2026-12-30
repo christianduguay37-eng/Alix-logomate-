@@ -151,8 +151,7 @@ class MemoireHopfieldMmap:
         decay = np.where(self.hits[: self.count] >= 3, beta * 0.25, beta)
         B_new = np.clip(B + dt * (alpha * rho - decay * B), 0.05, 4.0)
         self.strengths[: self.count] = B_new
-        for i in range(self.count):
-            self._flush_slot(i)
+        self.ts[: self.count] = int(time.time())
 
     def lire_champ_hopfield(
         self,
