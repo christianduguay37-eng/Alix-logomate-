@@ -59,6 +59,7 @@ from moteur_raisonnement_2d import (
     MoteurRaisonnement2D,
     detecter_action_outil_pc,
 )
+from moteur_scenarios_0token import MemoireScenariosMmap, executer_moteur_scenarios
 
 
 def _find_organe_dir(rel_name: str) -> Optional[Path]:
@@ -187,6 +188,7 @@ class AlixLogomatePipeline:
         bouche: Any = None,
         memoire_pratique: Optional[MemoirePratiqueMmap] = None,
         memoire_procedurale: Optional[MemoireProceduraleMmap] = None,
+        memoire_scenarios: Optional[MemoireScenariosMmap] = None,
         executeur_pc: Optional[ExecuteurOutilsPC] = None,
         source_cherche: Optional[Callable[[str], Optional[str]]] = None,
         enable_web: bool = False,
@@ -199,13 +201,16 @@ class AlixLogomatePipeline:
         enable_arborescence: bool = True,
         enable_immunite: bool = True,
         enable_competences_op: bool = True,
+        enable_scenarios: bool = True,
     ):
         self.substrat_2d = substrat_2d
         self.moteur_2d = MoteurRaisonnement2D(substrat_2d)
         self.bouche = bouche
         self.memoire_pratique = memoire_pratique
         self.memoire_procedurale = memoire_procedurale
+        self.memoire_scenarios = memoire_scenarios
         self.enable_competences_op = enable_competences_op
+        self.enable_scenarios = enable_scenarios
 
         # Cascade souveraine hors-ligne (Wikipédia FR Parquet + Cathédrale locale + Web optionnel)
         self._cascade_sources = CascadeSources0LLM(enable_web=enable_web)
@@ -473,6 +478,7 @@ class AlixLogomatePipeline:
             "memoire_pratique_qc_mmap": self.memoire_pratique is not None and len(self.memoire_pratique.entries) > 0,
             "executeur_outils_pc_th117": self.executeur_pc is not None,
             "competences_operationnelles_0token": bool(self.enable_competences_op),
+            "moteur_scenarios_brier_0token": bool(self.enable_scenarios),
             "memoire_procedurale_playbooks_mmap": self.memoire_procedurale is not None and self.memoire_procedurale.stats()["total_procedures"] > 0,
             "c_core_10_cartouches_dll": self._c_bridge is not None,
             "arborescence_v15_lazy": self._arbo_available,
@@ -634,6 +640,32 @@ class AlixLogomatePipeline:
                         "est_document": res_op.est_document,
                         "nom_fichier_suggere": res_op.nom_fichier_suggere,
                         "data": res_op.details,
+                    },
+                )
+
+        # 1F. Moteur de Scénarios & Prévision Apprenant (Multi-Zoom Duguay, Monte Carlo, Et-Si 2D, Brier)
+        if self.enable_scenarios:
+            res_sc = executer_moteur_scenarios(
+                raw_q,
+                substrat_2d=self.substrat_2d,
+                memoire_scenarios=self.memoire_scenarios,
+            )
+            if res_sc is not None:
+                return PreuveAmont(
+                    question_brute=raw_q,
+                    question_normalisee=q_norm,
+                    registre_qc=registre,
+                    organe_source=f"Moteur_Scenarios/{res_sc['modele']}",
+                    statut="PROUVE",
+                    signe_logique=1,
+                    synthese_niveau0=res_sc["synthese"],
+                    faits_prouves=res_sc.get("faits") or [],
+                    alertes_lucifer=alertes_in,
+                    elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                    details={
+                        "operationnel_verbatim": True,
+                        "modele_scenario": res_sc["modele"],
+                        "data": res_sc.get("data") or {},
                     },
                 )
 

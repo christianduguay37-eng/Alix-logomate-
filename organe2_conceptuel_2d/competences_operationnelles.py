@@ -247,7 +247,7 @@ def _calc_carte_credit(raw: str, qa: str) -> Optional[ResultatCompetence]:
 def _calc_pret_hypotheque(raw: str, qa: str) -> Optional[ResultatCompetence]:
     if not any(k in qa for k in ("pret", "hypotheque", "mensualite", "financement", "emprunt", "amortissement")):
         return None
-    if any(k in qa for k in ("carte de credit", "visa", "mastercard")):
+    if any(k in qa for k in ("carte de credit", "visa", "mastercard", "stress-test", "stress test", "choc de taux")):
         return None
 
     m_cap = re.search(r"(\d+(?:[\s\u00a0]\d{3})*(?:[.,]\d+)?)\s*(?:\$|cad|dollars?)", raw, re.I)

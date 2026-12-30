@@ -40,6 +40,7 @@ from memoire_procedurale_mmap import (
 )
 from mmap_conceptuel_2d import SubstratConceptuelMmap
 from moisson_langue_machine import executer_moisson_complete
+from moteur_scenarios_0token import MemoireScenariosMmap, charger_cas_json_et_predire
 from professeur_cartouches_or import forger_et_sceller_cartouches_or
 from professeur_playbooks_or import forger_et_sceller_playbooks_or
 from socle_initial_alix import initialiser_socle_alix
@@ -89,6 +90,7 @@ def main() -> None:
     ap.add_argument("--store-parole", type=str, default=str(_HERE / "memoire_parole"))
     ap.add_argument("--store-pratique", type=str, default=str(_HERE / "memoire_pratique"))
     ap.add_argument("--store-procedures", type=str, default=str(_HERE / "memoire_procedurale"))
+    ap.add_argument("--store-scenarios", type=str, default=str(_HERE / "memoire_scenarios"))
     ap.add_argument("--no-exec-pc", action="store_true", help="N'exécute pas automatiquement les outils PC en lecture seule (affiche uniquement <OP_JSON>)")
     ap.add_argument("--bouche", type=str, default="vivante", choices=["vivante", "zero", "rwkv7"], help="Bouche aval : vivante (0-token .mmap, défaut), zero (brut), ou rwkv7 (hérité)")
     ap.add_argument("--laser", type=str, default=_pick_default_laser())
@@ -114,6 +116,7 @@ def main() -> None:
             mem_proc.importer_cartouches_dossier(PLAYBOOKS_OR_DIR)
         else:
             forger_et_sceller_playbooks_or(mem_proc)
+    mem_scen = MemoireScenariosMmap(pathlib.Path(args.store_scenarios), dim=256, max_slots=4096)
 
     laser_engine: AlixRwkv7LaserEngine | None = None
     bouche_vivante: BoucheVivanteMmap | None = None
@@ -144,6 +147,7 @@ def main() -> None:
         bouche=bouche_adapter,
         memoire_pratique=mem_pratique,
         memoire_procedurale=mem_proc,
+        memoire_scenarios=mem_scen,
         enable_web=args.web,
     )
 
@@ -160,6 +164,7 @@ def main() -> None:
     print(f"   Playbooks OR  : {mem_proc.stats()['total_procedures']} procédures exécutables (.mmap)")
     print(f"   Web 0-LLM     : {'ON' if args.web else 'OFF (100 % hors-ligne)'}")
     print("   Commandes     : /trace | /organes | /mmap | /cartouches | /playbooks | /diag | /journal_pc")
+    print("                   /scenarios | /scenario_json <fichier> | /maj_scenario | /verdict_scenario | /brier")
     print("                   /apprendre_procedure <Titre :: Etape 1 | Etape 2 :: INTERDIT: ...> | /save_doc [nom.txt]")
     print("                   /promouvoir <concept> | /enseigner <sujet>::<texte> | /corriger <phrase> | /th117 stop|start | /quitter")
     print("=" * 98)
@@ -224,6 +229,53 @@ def main() -> None:
             if low == "/web off":
                 pipe._cascade_sources.enable_web = False
                 print("  [Web Ouvert 0-LLM : DÉSACTIVÉ (Cathédrale + Wiki FR hors-ligne toujours actifs)]")
+                continue
+            if low == "/scenarios":
+                print("  [Journal Scénarios & Calibration Brier]", json.dumps(mem_scen.rapport_brier(), ensure_ascii=False))
+                for sc in mem_scen.lister_scenarios(12):
+                    print(f"    - {sc['sid']} [{sc['statut']} · {sc['zoom']}] favori={sc['favori']} | verdict={sc['outcome']} | brier={sc['brier']} | {sc['title'][:50]}")
+                continue
+            if low == "/brier":
+                print("  [Calibration Brier & Fiabilité Couches]", json.dumps(mem_scen.rapport_brier(), ensure_ascii=False, indent=2))
+                continue
+            if low.startswith("/scenario_json "):
+                p_json = user_in[15:].strip().strip('"')
+                try:
+                    r_j = charger_cas_json_et_predire(p_json, memoire_scenarios=mem_scen)
+                    print(f"\nAlix > {r_j['texte']}")
+                except Exception as exc:
+                    print(f"  [Erreur /scenario_json] {exc}")
+                continue
+            if low.startswith("/maj_scenario "):
+                # Format : /maj_scenario SC-0001 PHYSIQUE ScenA=0.8,ScenB=-0.4 :: Nouvel événement observé
+                body = user_in[14:].strip()
+                head, pat = (body.split("::", 1) if "::" in body else (body, "Mise à jour terrain"))
+                toks = head.strip().split()
+                if len(toks) < 3:
+                    print("  [Format] /maj_scenario SC-0001 <COUCHE> ScenA=0.8,ScenB=-0.3 :: Description événement")
+                else:
+                    sid_m, lay_m, sup_raw = toks[0], toks[1], toks[2]
+                    sup_map = {}
+                    for kv in sup_raw.split(","):
+                        if "=" in kv:
+                            k, v = kv.split("=", 1)
+                            sup_map[k.strip()] = float(v.strip().replace(",", "."))
+                    try:
+                        r_maj = mem_scen.mettre_a_jour_bayesien(sid_m, lay_m, pat.strip(), sup_map)
+                        print("  [Mise à jour bayésienne OK]", json.dumps(r_maj, ensure_ascii=False))
+                    except Exception as exc:
+                        print(f"  [Erreur /maj_scenario] {exc}")
+                continue
+            if low.startswith("/verdict_scenario "):
+                toks = user_in[18:].strip().split(maxsplit=1)
+                if len(toks) < 2:
+                    print("  [Format] /verdict_scenario SC-0001 <nom_du_scenario_reel>")
+                else:
+                    try:
+                        r_ver = mem_scen.enregistrer_verdict(toks[0], toks[1])
+                        print("  [Verdict & Calibration Brier M+/M- OK]", json.dumps(r_ver, ensure_ascii=False, indent=2))
+                    except Exception as exc:
+                        print(f"  [Erreur /verdict_scenario] {exc}")
                 continue
             if low == "/playbooks":
                 st_pr = mem_proc.stats()
@@ -311,6 +363,7 @@ def main() -> None:
             laser_engine.close()
         if bouche_vivante is not None:
             bouche_vivante.close()
+        mem_scen.close()
         mem_proc.close()
         mem_pratique.close()
         sub.close()
