@@ -312,7 +312,7 @@ class MemoirePratiqueMmap:
         best_meta: Dict[str, Any] = {}
 
         _NEG_VF = re.compile(
-            r"\b(?:ne|n)\s+[a-z']+\s+(?:pas|point|guere|jamais)\b|\b(?:n'est|n'a|guerissent|remplace|garde|peut|doit)\s+pas\b"
+            r"(?:\bne\s+|\bn')[a-z']+\s+(?:pas|point|guere|jamais)\b|\b(?:guerissent|remplace|garde|peut|doit|utilise)\s+pas\b"
         )
         qa_norm = norm_ascii(q)
         has_neg_q = bool(_NEG_VF.search(qa_norm))

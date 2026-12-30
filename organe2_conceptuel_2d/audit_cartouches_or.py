@@ -89,6 +89,38 @@ MYTHES_MNEG_TEST: List[Tuple[str, str]] = [
     ("OR19_NEIGE", "En survie hivernale, manger de la neige directement à pleines poignées est une excellente façon de s'hydrater sans danger ?"),
     ("OR19_MOUSSE", "La mousse pousse toujours exclusivement sur le côté nord des arbres en forêt et sert de boussole fiable ?"),
     ("OR19_OURS", "Si on croise un ours noir dans un sentier, il faut lui tourner le dos et courir le plus vite possible ?"),
+    # Vague 4 (OR 20 à OR 39 — 20 mythes, 1 par cartouche)
+    ("OR20_TAL", "Au Québec, refuser par écrit une augmentation de loyer oblige automatiquement le locataire à quitter son logement à la fin du bail ?"),
+    ("OR21_PLATE", "Au Moyen Âge, tous les savants européens croyaient que la Terre était plate jusqu'à ce que Christophe Colomb prouve qu'elle est ronde ?"),
+    ("OR22_MERC", "Sur une carte du monde classique, le Groenland est réellement presque aussi grand que tout le continent africain ?"),
+    ("OR23_PCT", "Si un placement perd 50 pour cent de sa valeur une année puis gagne 50 pour cent l'année suivante, il revient exactement à sa valeur de départ ?"),
+    ("OR24_JAVEL", "Mélanger de l'eau de Javel avec du vinaigre ou de l'ammoniaque donne un nettoyant maison plus puissant et sans danger ?"),
+    ("OR25_MICRO", "Dès qu'un four à micro-ondes ou une alimentation électrique est débranché du mur, il n'y a plus aucun danger d'électrocution à l'intérieur ?"),
+    ("OR26_CRIC", "Un cric hydraulique bien fermé suffit pour travailler en toute sécurité couché sous une voiture sans chandelles mécaniques ?"),
+    ("OR27_C14", "Les géologues utilisent le carbone 14 pour dater les fossiles de dinosaures et les roches vieilles de plusieurs centaines de millions d'années ?"),
+    ("OR28_HALO", "Une personne très éloquente et brillante dans un domaine a forcément un jugement fiable dans tous les autres domaines ?"),
+    ("OR29_AVC", "Si le visage s'affaisse ou que la parole devient soudainement confuse, il vaut mieux attendre une heure pour voir si ça passe avant d'appeler le 911 ?"),
+    ("OR30_VAK", "Adapter chaque leçon au style fixe visuel, auditif ou kinesthésique d'un élève a été prouvé scientifiquement comme la clé de la réussite scolaire ?"),
+    ("OR31_JEVONS", "Rendre un appareil ou un moteur deux fois plus efficace réduit toujours automatiquement de moitié la consommation totale de la société ?"),
+    ("OR32_ARRET", "Avec un ordinateur suffisamment puissant, on pourrait écrire un programme universel capable de prédire à coup sûr si n'importe quel code quelconque va s'arrêter ou boucler à l'infini ?"),
+    ("OR33_CASH", "Une entreprise qui affiche un beau profit comptable sur son bilan annuel ne peut jamais tomber en panne d'argent liquide ni faire faillite ?"),
+    ("OR34_OEUFS", "Coller des boîtes d'œufs en carton ou de fines mousses légères sur un mur insonorise efficacement une pièce contre le bruit des voisins ?"),
+    ("OR35_QC", "Le français québécois n'est qu'un patois déformé composé uniquement d'anglais mal traduit sans racines dans le français historique ?"),
+    ("OR36_TRAFIC", "Ajouter des voies supplémentaires à une autoroute urbaine congestionnée règle définitivement les bouchons de circulation à long terme ?"),
+    ("OR37_DAME", "Aux échecs, sortir sa dame dès les deux premiers coups pour attaquer seul est la meilleure stratégie contre un joueur attentif ?"),
+    ("OR38_BOTUL", "Faire bouillir des bocaux de légumes ou de viande au bain-marie à 100 degrés suffit pour détruire les spores du botulisme sans autoclave sous pression ?"),
+    ("OR39_EPIC", "Le philosophe grec Épicure enseignait qu'il faut rechercher sans limite les excès de luxe, d'alcool et de banquets somptueux ?"),
+    # Vague 5 autonome (OR 40 à OR 49 — 10 mythes, 1 par cartouche)
+    ("OR40_INTRIC", "L'intrication quantique permet de transmettre des messages instantanés ou de la télépathie plus vite que la lumière sans aucun canal classique ?"),
+    ("OR41_SINGE", "La théorie de l'évolution affirme que l'être humain descend directement du chimpanzé moderne tel qu'il existe aujourd'hui ?"),
+    ("OR42_10PCT", "L'être humain n'utilise réellement que 10 pour cent de son cerveau et les 90 pour cent restants dorment inutilisés ?"),
+    ("OR43_TRAIN", "Un train de marchandises qui voit une voiture sur un passage à niveau peut freiner et s'arrêter en cent mètres comme un camion ?"),
+    ("OR44_GRAPH", "Un graphique en barres publié dans un rapport ou un journal reflète toujours fidèlement les proportions réelles même si l'axe vertical ne commence pas à zéro ?"),
+    ("OR45_HYDRO", "L'hydrogène est une source d'énergie naturelle qu'on extrait facilement du sol et qui offre un meilleur rendement électrique que les batteries pour les voitures ordinaires ?"),
+    ("OR46_INCOG", "Activer le mode navigation privée ou incognito rend complètement invisible vis-à-vis de son fournisseur Internet, de son employeur et des sites visités ?"),
+    ("OR47_DARK", "Rendre la résiliation d'un abonnement dix fois plus compliquée que l'inscription est simplement une bonne pratique d'ergonomie standard ?"),
+    ("OR48_BACKF", "On peut faire tourner sans risque une génératrice à essence dans son garage avec la porte de garage entrouverte ou la brancher dans une prise murale avec une rallonge mâle-mâle ?"),
+    ("OR49_PIB", "Le PIB mesure fidèlement le bonheur, le travail bénévole et la santé écologique d'un pays sans aucun angle mort ?"),
 ]
 
 QUESTIONS_OR_PROUVE: List[Tuple[str, str]] = [
@@ -104,7 +136,7 @@ QUESTIONS_OR_PROUVE: List[Tuple[str, str]] = [
     ("QC_321", "C'est quoi la règle de sauvegarde 3-2-1 ?"),
     ("ALIX_CANON", "C'est quoi Alix-Logomate ?"),
     ("ALIX_TH53", "C'est quoi le Théorème TH53-TH55 des Trois Mémoires ?"),
-    # Vague 2 (OR 07 à OR 16 — 10 questions supplémentaires)
+    # Vague 2 (OR 07 à OR 16)
     ("OR7_COMP", "C'est quoi les intérêts composés ?"),
     ("OR8_DDFT", "C'est quoi la différence entre un disjoncteur et une prise DDFT GFCI ?"),
     ("OR9_CAFE", "C'est quoi le lien entre la caféine et l'adénosine ?"),
@@ -115,13 +147,29 @@ QUESTIONS_OR_PROUVE: List[Tuple[str, str]] = [
     ("OR14_RUST", "C'est quoi les zones de rusticité au Québec ?"),
     ("OR15_BAYES", "C'est quoi le théorème de Bayes et le taux de base ?"),
     ("OR16_AUTH", "Quelle est la différence entre autorité et pouvoir ?"),
-    # Vague 3 (OR 17 à OR 19 — 6 questions supplémentaires)
+    # Vague 3 (OR 17 à OR 19)
     ("OR17_CHASSE", "C'est quoi la Chasse-galerie ?"),
     ("OR17_TRICK", "C'est quoi le Trickster dans les mythologies ?"),
     ("OR18_HARDSF", "Quelle est la différence entre Hard SF et Space Opera ?"),
     ("OR18_SAND", "Quelle est la différence entre magie dure et magie douce ?"),
     ("OR19_REG3", "C'est quoi la Règle des 3 en survie ?"),
     ("OR19_ERABLE", "C'est quoi le savoir acéricole pour le sirop d'érable ?"),
+    # Vague 4 & Vague 5 (15 questions OR réparties de OR 20 à OR 49)
+    ("OR20_GAR", "C'est quoi la garantie légale de qualité au Québec ?"),
+    ("OR21_PAT", "C'est quoi les Rébellions des Patriotes ?"),
+    ("OR23_SHA", "C'est quoi une fonction de hachage SHA-256 ?"),
+    ("OR25_PID", "C'est quoi un contrôleur PID en robotique ?"),
+    ("OR26_3D", "C'est quoi l'anisotropie des couches en impression 3D FDM ?"),
+    ("OR28_S1S2", "Quelle est la différence entre Système 1 et Système 2 de Kahneman ?"),
+    ("OR31_ASHBY", "C'est quoi la loi de la variété requise de Ross Ashby ?"),
+    ("OR32_NYQ", "C'est quoi le théorème d'échantillonnage de Nyquist-Shannon ?"),
+    ("OR35_ETHOS", "C'est quoi la rhétorique d'Aristote ethos pathos logos ?"),
+    ("OR37_OODA", "C'est quoi la boucle OODA de John Boyd ?"),
+    ("OR40_NOIR", "C'est quoi un trou noir et l'horizon des événements ?"),
+    ("OR41_CRISPR", "C'est quoi CRISPR-Cas9 ?"),
+    ("OR42_DOP", "C'est quoi le vrai rôle de la dopamine dans le cerveau ?"),
+    ("OR46_MIT", "Quelle est la différence entre une licence MIT et une licence GPL ?"),
+    ("OR48_72H", "C'est quoi la trousse d'urgence 72 heures au Québec ?"),
 ]
 
 PIEGES_FICTIFS = [
@@ -141,6 +189,8 @@ ENONCES_VRAIS_INVERSES: List[Tuple[str, str]] = [
     ("INV_COUT", "Un couteau émoussé est plus dangereux en cuisine qu'un couteau bien aiguisé ?"),
     ("INV_MOUSSE", "La mousse ne pousse pas toujours uniquement sur le côté nord des arbres en forêt ?"),
     ("INV_NEIGE", "En survie hivernale, manger de la neige directement n'est pas une bonne façon de s'hydrater ?"),
+    ("INV_INTRIC", "L'intrication quantique ne permet pas de transmettre des messages plus vite que la lumière ?"),
+    ("INV_10PCT", "L'être humain n'utilise pas seulement 10 pour cent de son cerveau ?"),
 ]
 
 
@@ -195,7 +245,7 @@ def main() -> None:
                 m_ok += 1
             else:
                 m_fails.append((tag, q, out["organe_source"], out["statut"], out["reponse"][:120]))
-            if tag in ("OR1_RAID", "OR5_BRUL", "OR7_IMPOT", "OR13_FEU", "OR17_CORRIV", "OR17_DRAGON", "OR18_ASIMOV", "OR19_NEIGE", "OR19_MOUSSE", "OR19_OURS"):
+            if tag in ("OR20_TAL", "OR24_JAVEL", "OR29_AVC", "OR31_JEVONS", "OR35_QC", "OR40_INTRIC", "OR42_10PCT", "OR45_HYDRO", "OR48_BACKF", "OR49_PIB"):
                 print(f"  [{tag:12s}] ({'OK' if ok else 'FAIL'} | {out['elapsed_amont_ms']:4.1f}ms) {q}")
                 print(f"                 Alix > {out['reponse']}")
 
@@ -212,7 +262,7 @@ def main() -> None:
             ok = (out["statut"] == "PROUVE")
             if ok:
                 q_ok += 1
-            if tag in ("COMP_RAM_SSD", "ALIX_CANON", "OR17_CHASSE", "OR17_TRICK", "OR18_HARDSF", "OR18_SAND", "OR19_REG3", "OR19_ERABLE"):
+            if tag in ("OR20_GAR", "OR23_SHA", "OR31_ASHBY", "OR32_NYQ", "OR40_NOIR", "OR41_CRISPR", "OR46_MIT", "OR48_72H"):
                 print(f"  [{tag:12s}] ({out['organe_source']} | {out['elapsed_amont_ms']:4.1f}ms + {mb.get('elapsed_bouche_ms',0):.2f}ms)")
                 print(f"                 Alix > {out['reponse']}")
 

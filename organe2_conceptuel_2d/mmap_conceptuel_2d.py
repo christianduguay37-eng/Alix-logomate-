@@ -310,10 +310,10 @@ class SubstratConceptuelMmap:
         self._conn.commit()
 
     def _load_light_or_meta(self) -> None:
-        """Charge uniquement les IDs du petit noyau `OR` / validé (< 2 ms même à 1M de fiches !)."""
+        """Charge uniquement les IDs du noyau `OR` / validé (< 2 ms même à 1M de fiches !)."""
         self._validated_fids.clear()
         for (fid,) in self._conn.execute(
-            "SELECT fiche_id FROM fiches WHERE tier = 'OR' OR validations_reelles >= 1 LIMIT 400"
+            "SELECT fiche_id FROM fiches WHERE tier = 'OR' OR validations_reelles >= 1 LIMIT 4000"
         ):
             self._validated_fids.add(fid)
 
@@ -794,14 +794,15 @@ class SubstratConceptuelMmap:
                 for (fid,) in rows:
                     cand_votes[fid] += 2
 
-        # 1D. Inclure le noyau OR validé prioritaire (pour capter mythes M- même reformulés)
-        for fid in self._validated_fids:
-            cand_votes[fid] += 1
+        # 1D. Bonus léger uniquement aux candidats déjà touchés (O(1), ne gonfle jamais cand_votes même à 100k OR !)
+        for fid in list(cand_votes.keys()):
+            if fid in self._validated_fids:
+                cand_votes[fid] += 2
 
         if not cand_votes:
             return []
 
-        top_cands = [fid for fid, _ in sorted(cand_votes.items(), key=lambda kv: -kv[1])[:96]]
+        top_cands = [fid for fid, _ in sorted(cand_votes.items(), key=lambda kv: -kv[1])[:128]]
         rec_map = self._get_records_batch(top_cands)
 
         q_vec = self._encode(f"{echelle_hint or ''} {question}")
@@ -893,7 +894,7 @@ class SubstratConceptuelMmap:
         """Vérifie strictement que `question` a la MÊME polarité (négation, antonymes, sens comparatif) que la brûlure M-."""
         _NOISE_BR = {"croire", "penser", "confondre", "supposer", "imaginer", "accuser", "compter", "idee", "qu'un", "qu'une", "qu'on"}
         _NEG_PAT = re.compile(
-            r"\b(?:ne|n)\s+[a-z']+\s+(?:pas|point|guere)\b|\b(?:n'est|n'a|est|fait|peut|doit|faut|remplace|garde|conserve|laisse|freine|utilise|produit)\s+pas\b"
+            r"(?:\bne\s+|\bn')[a-z']+\s+(?:pas|point|guere)\b|\b(?:est|fait|peut|doit|faut|remplace|garde|conserve|laisse|freine|utilise|produit)\s+pas\b"
         )
         _ANTONYMS = (
             ({"baisse", "diminue", "chute", "descend"}, {"augmente", "monte", "hausse", "grimpe"}),
