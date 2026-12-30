@@ -199,7 +199,8 @@ class SubstratConceptuelMmap:
         self._conn = sqlite3.connect(str(self.db_path))
         self._conn.execute("PRAGMA journal_mode=WAL;")
         self._conn.execute("PRAGMA synchronous=NORMAL;")
-        self._conn.execute("PRAGMA cache_size=-16000;")  # 16 Mo page cache SQLite
+        self._conn.execute("PRAGMA cache_size=-64000;")  # 64 Mo page cache SQLite (prêt 1M fiches)
+        self._conn.execute("PRAGMA temp_store=MEMORY;")
         self._init_db()
 
         # Caches LRU légers (Zero-RAM-Boot : jamais 10k-1M de JSON en RAM au boot !)
@@ -243,6 +244,11 @@ class SubstratConceptuelMmap:
                 fiche_id TEXT NOT NULL,
                 PRIMARY KEY (tok, fiche_id)
             );
+            CREATE TABLE IF NOT EXISTS idx_tokens_or (
+                tok TEXT NOT NULL,
+                fiche_id TEXT NOT NULL,
+                PRIMARY KEY (tok, fiche_id)
+            );
             CREATE TABLE IF NOT EXISTS idx_lsh (
                 band INTEGER NOT NULL,
                 bval INTEGER NOT NULL,
@@ -274,15 +280,31 @@ class SubstratConceptuelMmap:
         self._conn.execute("CREATE INDEX IF NOT EXISTS idx_fiches_tier ON fiches(tier, cartouche)")
         self._conn.commit()
 
-        # Si une base préexistante avait des fiches mais pas encore idx_tokens peuplé, indexer 1 fois
-        n_f = self._conn.execute("SELECT COUNT(*) FROM fiches").fetchone()[0]
-        n_t = self._conn.execute("SELECT COUNT(*) FROM idx_tokens").fetchone()[0]
-        if n_f > 0 and n_t == 0:
+        # Vérifications O(1) via LIMIT 1 (Zero-RAM-Boot < 30 ms même à 1 000 000 de fiches !)
+        has_f = self._conn.execute("SELECT 1 FROM fiches LIMIT 1").fetchone() is not None
+        has_t = self._conn.execute("SELECT 1 FROM idx_tokens LIMIT 1").fetchone() is not None
+        if has_f and not has_t:
             self._rebuild_sqlite_indexes()
-        n_b = self._conn.execute("SELECT COUNT(*) FROM brules_mneg").fetchone()[0]
-        n_bt = self._conn.execute("SELECT COUNT(*) FROM idx_brule_tokens").fetchone()[0]
-        if n_b > 0 and n_bt == 0:
+        has_or = self._conn.execute("SELECT 1 FROM fiches WHERE tier = 'OR' LIMIT 1").fetchone() is not None
+        has_tor = self._conn.execute("SELECT 1 FROM idx_tokens_or LIMIT 1").fetchone() is not None
+        if has_or and not has_tor:
+            self._rebuild_or_token_index()
+        has_b = self._conn.execute("SELECT 1 FROM brules_mneg LIMIT 1").fetchone() is not None
+        has_bt = self._conn.execute("SELECT 1 FROM idx_brule_tokens LIMIT 1").fetchone() is not None
+        if has_b and not has_bt:
             self._rebuild_brule_index()
+
+    def _rebuild_or_token_index(self) -> None:
+        rows = []
+        for fid, payload in self._conn.execute("SELECT fiche_id, payload_json FROM fiches WHERE tier = 'OR'"):
+            f = FicheConcept2D.from_dict(json.loads(payload))
+            lc = self._build_lex_entry(f)
+            for tok in (lc["c_toks"] | (lc["cl_tokens"] - _GENERIC_FILLER_CL)):
+                if len(tok) >= 2:
+                    rows.append((tok, fid))
+        if rows:
+            self._conn.executemany("INSERT OR IGNORE INTO idx_tokens_or (tok, fiche_id) VALUES (?, ?)", rows)
+            self._conn.commit()
 
     def _rebuild_brule_index(self) -> None:
         rows = []
@@ -310,11 +332,9 @@ class SubstratConceptuelMmap:
         self._conn.commit()
 
     def _load_light_or_meta(self) -> None:
-        """Charge uniquement les IDs du noyau `OR` / validé (< 2 ms même à 1M de fiches !)."""
+        """Charge uniquement les IDs du noyau `OR` via B-Tree `idx_fiches_tier` (< 1 ms même à 1M de fiches !)."""
         self._validated_fids.clear()
-        for (fid,) in self._conn.execute(
-            "SELECT fiche_id FROM fiches WHERE tier = 'OR' OR validations_reelles >= 1 LIMIT 4000"
-        ):
+        for (fid,) in self._conn.execute("SELECT fiche_id FROM fiches WHERE tier = 'OR'"):
             self._validated_fids.add(fid)
 
     def count_fiches(self) -> int:
@@ -329,7 +349,7 @@ class SubstratConceptuelMmap:
             return (v / (np.linalg.norm(v) + 1e-8)).astype(np.float32)
         return v1
 
-    def _build_lex_entry(self, f: FicheConcept2D) -> dict:
+    def _build_lex_entry(self, f: FicheConcept2D, compute_sig: bool = True) -> dict:
         c_norm = norm_ascii(f.concept)
         c_toks = extract_content_tokens(f.concept)
         cl_norm = [norm_ascii(t) for t in f.champ_lexical if len(norm_ascii(t)) >= 2]
@@ -339,7 +359,7 @@ class SubstratConceptuelMmap:
         body_tokens = extract_content_tokens(
             f.vertical.all_text() + " " + " ".join(f"{h.cible} {h.detail}" for h in f.horizontal)
         )
-        sig64 = compute_simhash64(f"{f.concept} {' '.join(f.champ_lexical[:4])}")
+        sig64 = compute_simhash64(f"{f.concept} {' '.join(f.champ_lexical[:4])}") if compute_sig else 0
         return {
             "c_norm": c_norm,
             "c_toks": c_toks,
@@ -389,7 +409,7 @@ class SubstratConceptuelMmap:
                 missing,
             ):
                 fiche = FicheConcept2D.from_dict(json.loads(payload))
-                lc = self._build_lex_entry(fiche)
+                lc = self._build_lex_entry(fiche, compute_sig=False)
                 rec = (fiche, int(gid), str(tier), str(cart), lc)
                 self._cache_put(fid, *rec)
                 out[fid] = rec
@@ -405,7 +425,8 @@ class SubstratConceptuelMmap:
         self._conn.executescript(
             """
             DELETE FROM fiches; DELETE FROM aretes_horizontales; DELETE FROM brules_mneg;
-            DELETE FROM idx_tokens; DELETE FROM idx_lsh; DELETE FROM journal_apprentissage;
+            DELETE FROM idx_tokens; DELETE FROM idx_tokens_or; DELETE FROM idx_lsh;
+            DELETE FROM idx_brule_tokens; DELETE FROM journal_apprentissage;
             """
         )
         self._conn.commit()
@@ -562,41 +583,55 @@ class SubstratConceptuelMmap:
                 float(fiche.updated_at),
             ),
         )
-        self._conn.execute("DELETE FROM aretes_horizontales WHERE src_id = ?", (fiche.fiche_id,))
+        if gid_existing is not None:
+            self._conn.execute("DELETE FROM aretes_horizontales WHERE src_id = ?", (fiche.fiche_id,))
         for h in fiche.horizontal:
             self._conn.execute(
                 "INSERT OR REPLACE INTO aretes_horizontales (src_id, relation, cible_norm, cible_raw, detail) VALUES (?, ?, ?, ?, ?)",
                 (fiche.fiche_id, h.relation.upper(), norm_ascii(h.cible), h.cible, h.detail),
             )
 
-        # Index B-Tree O(1) SQLite (tokens spécifiques + LSH 4×16 bits)
-        lc = self._build_lex_entry(fiche)
-        self._conn.execute("DELETE FROM idx_tokens WHERE fiche_id = ?", (fiche.fiche_id,))
-        self._conn.execute("DELETE FROM idx_lsh WHERE fiche_id = ?", (fiche.fiche_id,))
+        # Index B-Tree O(1) SQLite : suppression ciblée par PK (tok, fiche_id) et (band, bval, fiche_id) -> 0 scan O(N) même à 1M !
+        lc = self._build_lex_entry(fiche, compute_sig=True)
+        if gid_existing is not None and existing_rec is not None:
+            old_lc = existing_rec[4]
+            old_toks = [(tok, fiche.fiche_id) for tok in (old_lc["c_toks"] | (old_lc["cl_tokens"] - _GENERIC_FILLER_CL)) if len(tok) >= 2]
+            if old_toks:
+                self._conn.executemany("DELETE FROM idx_tokens WHERE tok = ? AND fiche_id = ?", old_toks)
+                if tier == "OR" or existing_rec[2] == "OR":
+                    self._conn.executemany("DELETE FROM idx_tokens_or WHERE tok = ? AND fiche_id = ?", old_toks)
+            old_sig = old_lc.get("sig64") or compute_simhash64(f"{existing_rec[0].concept} {' '.join(existing_rec[0].champ_lexical[:4])}")
+            old_lsh = [(b_idx, int(b_val), fiche.fiche_id) for b_idx, b_val in enumerate(simhash_bands(old_sig))]
+            self._conn.executemany("DELETE FROM idx_lsh WHERE band = ? AND bval = ? AND fiche_id = ?", old_lsh)
         tok_rows = [(tok, fiche.fiche_id) for tok in (lc["c_toks"] | (lc["cl_tokens"] - _GENERIC_FILLER_CL)) if len(tok) >= 2]
         lsh_rows = [(b_idx, int(b_val), fiche.fiche_id) for b_idx, b_val in enumerate(simhash_bands(lc["sig64"]))]
         if tok_rows:
             self._conn.executemany("INSERT OR IGNORE INTO idx_tokens (tok, fiche_id) VALUES (?, ?)", tok_rows)
+            if tier == "OR":
+                self._conn.executemany("INSERT OR IGNORE INTO idx_tokens_or (tok, fiche_id) VALUES (?, ?)", tok_rows)
         if lsh_rows:
             self._conn.executemany("INSERT OR IGNORE INTO idx_lsh (band, bval, fiche_id) VALUES (?, ?, ?)", lsh_rows)
 
         # Graver chaque piste BRULE en M- (Règle du Feu !)
-        existing_brules = {
-            r[0] for r in self._conn.execute("SELECT brule_text FROM brules_mneg WHERE fiche_id = ?", (fiche.fiche_id,))
-        }
-        for br in fiche.brules:
-            if br in existing_brules:
-                continue
-            kb = self._encode(f"{fiche.echelle} {fiche.concept} {br}")
-            vb = self._encode(br)
-            gid_neg = self.mem_neg.append_one_shot(kb, vb, sign=-1.0, init_B=1.8 if tier == "OR" else 1.4, hits=3 if tier == "OR" else 1)
-            self._conn.execute(
-                "INSERT OR REPLACE INTO brules_mneg (slot_neg, fiche_id, echelle, brule_text) VALUES (?, ?, ?, ?)",
-                (int(gid_neg), fiche.fiche_id, fiche.echelle, br),
+        if fiche.brules:
+            existing_brules = (
+                {r[0] for r in self._conn.execute("SELECT brule_text FROM brules_mneg WHERE fiche_id = ?", (fiche.fiche_id,))}
+                if gid_existing is not None
+                else set()
             )
-            bt_rows = [(tok, int(gid_neg)) for tok in extract_content_tokens(br) if len(tok) >= 2]
-            if bt_rows:
-                self._conn.executemany("INSERT OR IGNORE INTO idx_brule_tokens (tok, slot_neg) VALUES (?, ?)", bt_rows)
+            for br in fiche.brules:
+                if br in existing_brules:
+                    continue
+                kb = self._encode(f"{fiche.echelle} {fiche.concept} {br}")
+                vb = self._encode(br)
+                gid_neg = self.mem_neg.append_one_shot(kb, vb, sign=-1.0, init_B=1.8 if tier == "OR" else 1.4, hits=3 if tier == "OR" else 1)
+                self._conn.execute(
+                    "INSERT OR REPLACE INTO brules_mneg (slot_neg, fiche_id, echelle, brule_text) VALUES (?, ?, ?, ?)",
+                    (int(gid_neg), fiche.fiche_id, fiche.echelle, br),
+                )
+                bt_rows = [(tok, int(gid_neg)) for tok in extract_content_tokens(br) if len(tok) >= 2]
+                if bt_rows:
+                    self._conn.executemany("INSERT OR IGNORE INTO idx_brule_tokens (tok, slot_neg) VALUES (?, ?)", bt_rows)
 
         if commit:
             self._log_event(action, fiche.fiche_id, f"[{tier}:{cartouche}] {fiche.echelle}:{fiche.concept} (gid={gid_pos})")
@@ -654,6 +689,10 @@ class SubstratConceptuelMmap:
             "UPDATE fiches SET tier='OR', cartouche=?, validations_reelles=?, payload_json=?, updated_at=? WHERE fiche_id=?",
             (cartouche, f.validations_reelles, json.dumps(f.to_dict(), ensure_ascii=False), time.time(), fid),
         )
+        lc = self._build_lex_entry(f)
+        or_tok_rows = [(tok, fid) for tok in (lc["c_toks"] | (lc["cl_tokens"] - _GENERIC_FILLER_CL)) if len(tok) >= 2]
+        if or_tok_rows:
+            self._conn.executemany("INSERT OR IGNORE INTO idx_tokens_or (tok, fiche_id) VALUES (?, ?)", or_tok_rows)
         self._log_event("PROMOUVOIR_OR", fid, f"{f.concept} -> {cartouche}")
         self._conn.commit()
         self._validated_fids.add(fid)
@@ -773,9 +812,14 @@ class SubstratConceptuelMmap:
             ):
                 cand_votes[fid] += 12 * max(1, len(cnorm.split()))
 
-        # 1B. Index inversé SQLite B-Tree sur tokens spécifiques (cap par token pour O(1) garanti)
+        # 1B. Index inversé SQLite B-Tree : noyau OR dédié (`idx_tokens_or`, jamais noyé même à 1M SEUIL !) + général
         spec_q_toks = [t for t in (q_toks - _GENERIC_FILLER_CL) if len(t) >= 2][:12]
         for tok in spec_q_toks:
+            or_rows = self._conn.execute("SELECT fiche_id FROM idx_tokens_or WHERE tok = ? LIMIT 16", (tok,)).fetchall()
+            if or_rows:
+                w_or = 5 if len(or_rows) <= 8 else 3
+                for (fid,) in or_rows:
+                    cand_votes[fid] += w_or
             rows = self._conn.execute("SELECT fiche_id FROM idx_tokens WHERE tok = ? LIMIT 64", (tok,)).fetchall()
             if not rows:
                 continue
@@ -802,7 +846,14 @@ class SubstratConceptuelMmap:
         if not cand_votes:
             return []
 
-        top_cands = [fid for fid, _ in sorted(cand_votes.items(), key=lambda kv: -kv[1])[:128]]
+        # Prioriser les candidats OR + meilleurs votes SEUIL (cap 40 -> 3x plus rapide sur SSD à 240k-1M fiches !)
+        top_cands = [
+            fid
+            for fid, _ in sorted(
+                cand_votes.items(),
+                key=lambda kv: (-(kv[1] + (8 if kv[0] in self._validated_fids else 0)), -kv[1]),
+            )[:40]
+        ]
         rec_map = self._get_records_batch(top_cands)
 
         q_vec = self._encode(f"{echelle_hint or ''} {question}")

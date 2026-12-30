@@ -97,6 +97,8 @@ class ShardedHopfieldMmap:
         self.dim = dim
         self.slots_per_shard = slots_per_shard
         self.shards: Dict[int, MemoireHopfieldMmap] = {}
+        self._known_shard_ids: List[int] = []
+        self._shard_counts: Dict[int, int] = {}
         self._active_shard_id: int = 0
         self._discover_shards()
 
@@ -104,6 +106,8 @@ class ShardedHopfieldMmap:
         return self.store_dir / f"{self.prefix}_S{shard_id:04d}.mmap"
 
     def _discover_shards(self) -> None:
+        """Découverte Zero-RAM-Boot O(1) : lit uniquement l'en-tête 20 octets, mmap paresseux à la demande !"""
+        import struct
         pat = re.compile(rf"^{re.escape(self.prefix)}_S(\d{{4}})\.mmap$")
         found_ids: List[int] = []
         for p in self.store_dir.iterdir():
@@ -111,35 +115,69 @@ class ShardedHopfieldMmap:
             if m:
                 found_ids.append(int(m.group(1)))
         found_ids.sort()
+        self._known_shard_ids = found_ids
+        self._shard_counts.clear()
         if not found_ids:
             self._open_shard(0)
             self._active_shard_id = 0
         else:
-            for sid in found_ids:
-                self._open_shard(sid)
+            # Ouvrir uniquement le dernier shard actif ; les anciens shards sont mappés paresseusement à la 1re lecture !
+            for sid in found_ids[:-1]:
+                p = self._shard_path(sid)
+                try:
+                    with open(p, "rb") as fh:
+                        hdr = fh.read(20)
+                    if len(hdr) == 20:
+                        _, _, _, _, cnt = struct.unpack("<4sIIII", hdr)
+                        self._shard_counts[sid] = min(int(cnt), self.slots_per_shard)
+                except Exception:
+                    self._shard_counts[sid] = self.slots_per_shard
             self._active_shard_id = found_ids[-1]
+            sh_last = self._open_shard(self._active_shard_id)
+            self._shard_counts[self._active_shard_id] = int(sh_last.count)
 
     def _open_shard(self, shard_id: int) -> MemoireHopfieldMmap:
         if shard_id not in self.shards:
-            self.shards[shard_id] = MemoireHopfieldMmap(
+            sh = MemoireHopfieldMmap(
                 self._shard_path(shard_id),
                 dim=self.dim,
                 max_slots=self.slots_per_shard,
             )
+            self.shards[shard_id] = sh
+            if shard_id not in self._known_shard_ids:
+                self._known_shard_ids.append(shard_id)
+                self._known_shard_ids.sort()
+            self._shard_counts[shard_id] = int(sh.count)
         return self.shards[shard_id]
+
+    def _get_existing_shard(self, shard_id: int) -> MemoireHopfieldMmap | None:
+        sh = self.shards.get(shard_id)
+        if sh is not None:
+            return sh
+        if shard_id in self._shard_counts or self._shard_path(shard_id).exists():
+            return self._open_shard(shard_id)
+        return None
 
     @property
     def total_count(self) -> int:
-        return sum(int(sh.count) for sh in self.shards.values())
+        tot = 0
+        for sid in self._known_shard_ids:
+            if sid in self.shards:
+                tot += int(self.shards[sid].count)
+            else:
+                tot += int(self._shard_counts.get(sid, 0))
+        return tot
 
     @property
     def n_shards(self) -> int:
-        return len(self.shards)
+        return max(len(self._known_shard_ids), len(self.shards))
 
     def clear(self) -> None:
         for sh in self.shards.values():
             sh.close()
         self.shards.clear()
+        self._known_shard_ids.clear()
+        self._shard_counts.clear()
         for p in list(self.store_dir.glob(f"{self.prefix}_S*.mmap")):
             try:
                 p.unlink()
@@ -186,6 +224,7 @@ class ShardedHopfieldMmap:
         sh.keys[idx] = k
         sh.vals[idx] = v
         sh._flush_slot(idx)
+        self._shard_counts[sid] = int(sh.count)
         return pack_gid(sid, idx)
 
     def update_slot(
@@ -211,14 +250,14 @@ class ShardedHopfieldMmap:
 
     def get_strength(self, gid: int) -> float:
         sid, idx = unpack_gid(gid)
-        sh = self.shards.get(sid)
+        sh = self._get_existing_shard(sid)
         if sh is None or idx >= sh.count:
             return 1.0
         return float(sh.strengths[idx])
 
     def get_hits(self, gid: int) -> int:
         sid, idx = unpack_gid(gid)
-        sh = self.shards.get(sid)
+        sh = self._get_existing_shard(sid)
         if sh is None or idx >= sh.count:
             return 0
         return int(sh.hits[idx])
@@ -234,7 +273,7 @@ class ShardedHopfieldMmap:
     def dot_gid(self, q_vec: np.ndarray, gid: int) -> float:
         """Produit scalaire O(1) sur un seul slot ciblé dans son shard."""
         sid, idx = unpack_gid(gid)
-        sh = self.shards.get(sid)
+        sh = self._get_existing_shard(sid)
         if sh is None or idx >= sh.count:
             return 0.0
         return float(np.dot(sh.keys[idx], q_vec))
@@ -244,7 +283,7 @@ class ShardedHopfieldMmap:
         by_shard: Dict[int, List[Tuple[int, int]]] = {}
         for g in gids:
             sid, idx = unpack_gid(g)
-            sh = self.shards.get(sid)
+            sh = self._get_existing_shard(sid)
             if sh is not None and idx < sh.count:
                 by_shard.setdefault(sid, []).append((g, idx))
         out: Dict[int, float] = {}

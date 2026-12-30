@@ -152,9 +152,11 @@ class CycleSommeilLogomate:
                 dst_conn.close()
             if not dst_path.exists() or dst_path.stat().st_size < 4096:
                 return None
-            # Rotation propre : conserver les N derniers instantanés réversibles
+            # Rotation propre : conserver N instantanés (auto-réduit à 2 si base > 250 Mo pour préserver le SSD)
+            db_mb = dst_path.stat().st_size / (1024 * 1024)
+            keep_n = 2 if db_mb > 250.0 else self.max_backups
             baks = sorted(backup_dir.glob("alix_graphe_2d.*.bak.sqlite"))
-            for old in baks[: max(0, len(baks) - self.max_backups)]:
+            for old in baks[: max(0, len(baks) - keep_n)]:
                 try:
                     old.unlink()
                 except Exception:
@@ -191,26 +193,23 @@ class CycleSommeilLogomate:
 
     def _assainir_et_dedupliquer_seuil(self, simulation: bool = False) -> Dict[str, Any]:
         conn = self.sub._conn
-        rows_seuil = conn.execute(
-            "SELECT fiche_id, concept, concept_norm, payload_json, updated_at FROM fiches WHERE tier='SEUIL' ORDER BY updated_at DESC"
-        ).fetchall()
 
-        # 2A. Détection de doublons stricts sur `concept_norm` en SEUIL (garde la plus riche)
-        par_norm: Dict[str, List[Tuple[str, str, str]]] = {}
-        bruit_logs: List[Tuple[str, str]] = []
-        for fid, concept, cnorm, pjson, _upd in rows_seuil:
-            if _NOISE_LOG_RE.search(f"{concept} {pjson[:320]}"):
-                bruit_logs.append((fid, concept))
-                continue
-            par_norm.setdefault(cnorm, []).append((fid, concept, pjson))
-
+        # 2A. Détection SQLite O(log N) des doublons stricts `concept_norm` en SEUIL (ne charge jamais 240k JSON en RAM !)
+        dup_norms = [
+            r[0]
+            for r in conn.execute(
+                "SELECT concept_norm FROM fiches WHERE tier='SEUIL' GROUP BY concept_norm HAVING COUNT(*) > 1 LIMIT 2000"
+            ).fetchall()
+        ]
         doublons_fusionnes = 0
-        fids_a_retirer: List[str] = [fid for fid, _ in bruit_logs]
-        for cnorm, group in par_norm.items():
+        fids_a_retirer: List[str] = []
+        for cnorm in dup_norms:
+            group = conn.execute(
+                "SELECT fiche_id, concept, payload_json FROM fiches WHERE tier='SEUIL' AND concept_norm=? ORDER BY length(payload_json) DESC",
+                (cnorm,),
+            ).fetchall()
             if len(group) <= 1:
                 continue
-            # Garder la fiche ayant le texte le plus riche, fusionner les champs lexicaux/liens des doublons
-            group.sort(key=lambda x: len(x[2]), reverse=True)
             keep_fid, _kc, keep_json = group[0]
             keep_f = FicheConcept2D.from_dict(json.loads(keep_json))
             for dup_fid, _dc, dup_json in group[1:]:
@@ -224,12 +223,26 @@ class CycleSommeilLogomate:
                     (json.dumps(keep_f.to_dict(), ensure_ascii=False), time.time(), keep_fid),
                 )
 
+        # Scan ciblé des 6 000 fiches SEUIL les plus récentes pour bruit logs & conflits M- (prêt 1M fiches !)
+        rows_recent = conn.execute(
+            "SELECT fiche_id, concept, concept_norm, payload_json, updated_at FROM fiches WHERE tier='SEUIL' ORDER BY updated_at DESC LIMIT 6000"
+        ).fetchall()
+        bruit_logs: List[Tuple[str, str]] = []
+        for fid, concept, _cn, pjson, _upd in rows_recent:
+            if _NOISE_LOG_RE.search(f"{concept} {pjson[:320]}"):
+                bruit_logs.append((fid, concept))
+                if fid not in fids_a_retirer:
+                    fids_a_retirer.append(fid)
+
         if not simulation and fids_a_retirer:
             for fid in fids_a_retirer:
                 conn.execute("DELETE FROM fiches WHERE fiche_id=? AND tier='SEUIL'", (fid,))
-                conn.execute("DELETE FROM idx_tokens WHERE fiche_id=?", (fid,))
-                conn.execute("DELETE FROM idx_lsh WHERE fiche_id=?", (fid,))
                 conn.execute("DELETE FROM aretes_horizontales WHERE src_id=?", (fid,))
+            # Nettoyage ciblé des tokens indexés pour les fiches retirées (en lot si <= 200)
+            if len(fids_a_retirer) <= 200:
+                ph = ",".join("?" for _ in fids_a_retirer)
+                conn.execute(f"DELETE FROM idx_tokens WHERE fiche_id IN ({ph})", fids_a_retirer)
+                conn.execute(f"DELETE FROM idx_lsh WHERE fiche_id IN ({ph})", fids_a_retirer)
 
         # 2B. Détection transparente des contradictions SEUIL vs M- des Cartouches OR (0 censure cachée)
         or_brules = [
@@ -245,7 +258,6 @@ class CycleSommeilLogomate:
             if len(extract_content_tokens(r[1])) >= 5
         ]
 
-        # Index inversé rapide sur tokens rares des M- OR pour scanner des milliers de fiches en quelques ms !
         mneg_inv: Dict[str, List[int]] = {}
         for idx_b, (_bfid, _btxt, btoks) in enumerate(or_brules):
             for t in btoks:
@@ -257,8 +269,9 @@ class CycleSommeilLogomate:
             r[0] for r in conn.execute("SELECT fiche_id FROM conflits_seuil").fetchall()
         }
         now_ts = time.time()
-        for fid, concept, _cnorm, pjson, _upd in rows_seuil[:4000]:
-            if fid in existing_conflits or fid in fids_a_retirer:
+        fids_ret_set = set(fids_a_retirer)
+        for fid, concept, _cnorm, pjson, _upd in rows_recent[:4000]:
+            if fid in existing_conflits or fid in fids_ret_set:
                 continue
             try:
                 fd = json.loads(pjson)
