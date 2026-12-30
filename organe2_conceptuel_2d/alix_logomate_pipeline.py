@@ -1,32 +1,34 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""Alix-Logomate — Vrai Flux Amont -> Aval (0-Token en Amont · Bouche en Aval Uniquement).
+"""Alix-Logomate V2 — Pipeline Unifié Complet (100 % 0-Token Amont & Aval).
 
 Règle architecturale absolue (Christian Duguay) :
   1. TOUT le travail cognitif se fait EN AMONT à 0 token :
-       - Étage 1 (Entrée Humaine 0-Token) : `LMH_Cosmos_Traducteur` (normalisation QC,
-         registre R1..R4, blocage collisions `sa/ça`/`ces/c'est`, détection `OUT_OF_CORE`)
-         + détection `<OP_JSON>` (actions PC) + `Traducteur_Sens` (0 LLM, ne calcule jamais).
-       - Étage 2 (Cerveau Amont 0-Token) :
-           a) Solveurs Formels Exacts (`AlixLogomate V17` : Hadès CDCL C99, Poséidon
-              Simplexe/Causal, SymPy, `compilateur_nl_formel`, `alix_trame_unifiee` 18 domaines).
-           b) Substrat Conceptuel 2D Vivant (`.mmap` `M+/M-` local, 0 backprop).
-           c) 10 Cartouches C99 (`alix_core.dll` : Algèbre 32 atomes sur 9,24M arêtes,
-              Cartouche #10 lois quantitatives, Cartouche #9 Laudan pluraliste + Bourdieu,
-              Sonde Lucifer × Nœud D).
-       - Étage 3 (Apprentissage Continu 0-LLM sur ABSTENTION/OUVERT) :
-           `distillateur_amont_0llm.py` (0 LLM, 0 bouche !) sur source branchée
-           (`alix_web_ouvert` multi-domaines ou Wikipedia FR) -> gravure 1-coup `.mmap`.
-       - Étage 4 (Contrat de Vérité Scellé `PreuveAmont`) :
-           verrouille `statut`, `signe_logique`, `synthese_niveau0`, `faits_prouves`,
-           `tokens_amont = 0`.
-  2. LA BOUCHE (Étage 5 — STRICTEMENT EN AVAL · 100 % 0-TOKEN PAR DÉFAUT) :
-       - Niveau Vivant (`bouche=BoucheVivanteMmap`) : 0 token, 0 Transformer, 0 GPU,
-         mémoire permanente `.mmap` (`M+`/`M-` stylistique + morphologie FR/QC +
-         collocations) qui apprend à parler français/québécois à l'infini, sous double
-         verrou (invariance du signe logique + préservation bit-à-bit des valeurs).
-       - Niveau 0 (`bouche=None`) : `synthese_niveau0` brut (diagnostic pur).
-       - Niveau Hérité (`bouche=Rwkv7LaserAdapter`) : optionnel uniquement.
+       - Couche 4 (Immunité & Sécurité Souveraine — `immunite_logomate.py`) :
+           Gardien TH117 (Lean 4) sur `<OP_JSON>`, Bouclier PSI (26 lois),
+           Quatuor VERITAS (Horus/Loki/Lucifer/Anubis), 9 Filtres de Clôture F1..F9,
+           Sonde Lucifer Nœud D (D1..D9), 14 Souverains CPU.
+       - Couche 1 (Entrée Humaine 0-Token) :
+           `LMH_Cosmos_Traducteur` (normalisation QC, registre R1..R4, blocage collisions
+           `sa/ça`, détection `OUT_OF_CORE`) + détection `<OP_JSON>` verrouillée par TH117.
+       - Couche 2 (Cerveau Amont Multi-Moteurs 0-Token) :
+           a) `AlixBusUnifieTotal` (22 Solveurs Kernel : stœchiométrie, MaxSAT, LMH v3, NIST/OEIS, CEGIS).
+           b) `ALIX KSIL OS v1.2` (Logique SAT, Algèbre, Lean 4 Parquet, Code AST CEGIS, GitHub Pilier 14,
+              Moteur Écosystémique Zoom v2, Graphe `.mmap` 1,2 µs + Heimdall Fast-Path).
+           c) `AlixLogomate V17` (Hadès CDCL C99, Poséidon Simplexe LP, SymPy, `compilateur_nl_formel`).
+           d) `AlixKernelCortexBridge` (maths naturelles, logique formelle/syllogismes, LMH modal, AST live).
+           e) `Traducteur_Sens` (0 LLM) -> `alix_trame_unifiee.py` (18 domaines).
+           f) `SubstratConceptuelMmap` 2D Vivant (`.mmap` `M+/M-` local, 0 backprop).
+           g) `10 Cartouches C99` (`alix_core.dll` : Alg32 9,24M arêtes, Quant #10, Laudan #9, Lucifer).
+           h) `Arborescence Systémique V15.2` (6 couches + Questions de Coupe, chargement paresseux).
+       - Couche 3 (Auto-Apprentissage Continu 0-LLM sur ABSTENTION) :
+           `CascadeSources0LLM` (Wikipédia FR Parquet 769 Mo -> Cathédrale locale SQLite -> Web Ouvert)
+           -> `distillateur_amont_0llm.py` -> gravure 1-coup `.mmap`.
+       - Contrat de Vérité Scellé `PreuveAmont` (`tokens_amont = 0`).
+  2. LA BOUCHE (Étage 5 — STRICTEMENT EN AVAL · 100 % 0-TOKEN) :
+       - `BoucheVivanteMmap` (0 token, 0 GPU, `< 1 ms`, apprentissage continu FR/QC `M+/M-`)
+         sous triple verrou : invariance du signe logique + préservation bit-à-bit des valeurs
+         + Bouclier PSI (26 Lois).
 """
 
 from __future__ import annotations
@@ -35,7 +37,6 @@ import json
 import re
 import sys
 import time
-import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -44,8 +45,10 @@ _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
-from alix_2d_schema import FicheConcept2D
+from alix_2d_schema import FicheConcept2D, norm_ascii
+from cascade_sources_0llm import CascadeSources0LLM
 from distillateur_amont_0llm import distiller_en_alix_2d_0llm
+from immunite_logomate import ImmuniteLogomate
 from mmap_conceptuel_2d import SubstratConceptuelMmap
 from moteur_raisonnement_2d import (
     ChaineRaisonnement2D,
@@ -71,9 +74,10 @@ def _add_sys_path(p: Optional[Path]) -> None:
 
 
 def _toks(s: str) -> set:
-    from alix_2d_schema import norm_ascii
-    stop = {"est", "ce", "que", "qui", "quoi", "quel", "quelle", "les", "des", "une", "un", "la", "le", "du", "de",
-            "et", "en", "pour", "dans", "sur", "avec", "c", "qu", "d", "l"}
+    stop = {
+        "est", "ce", "que", "qui", "quoi", "quel", "quelle", "les", "des", "une", "un",
+        "la", "le", "du", "de", "et", "en", "pour", "dans", "sur", "avec", "c", "qu", "d", "l",
+    }
     return {t for t in re.findall(r"[a-z0-9]{4,}", norm_ascii(s)) if t not in stop}
 
 
@@ -100,7 +104,7 @@ class PreuveAmont:
     organe_source: str = "ABSTENTION"
     statut: str = "ABSTENTION"        # PROUVE | REFUTE | OPTIMAL | CONFLIT_PLURALISTE | AMBIGU | OUT_OF_CORE | ACTION_PC | ABSTENTION
     signe_logique: int = 0            # +1 (affirmation/prouvé), -1 (réfutation/faux), 0 (neutre/ouvert/ambigu)
-    synthese_niveau0: str = ""        # Verbalisation 0-neurone prête à servir directement (ou en repli)
+    synthese_niveau0: str = ""
     faits_prouves: List[str] = field(default_factory=list)
     alertes_lucifer: List[str] = field(default_factory=list)
     action_pc_json: Optional[str] = None
@@ -131,8 +135,8 @@ class PreuveAmont:
 # ==============================================================================
 
 _RE_OUI_DEBUT = re.compile(r"^\s*(oui|vrai|exact|effectivement|tout a fait|tout à fait|c'est vrai|absolument)\b", re.I)
-_RE_NON_PRES = re.compile(r"\b(non|faux|pas vrai|errone|erroné|refute|réfuté|incorrect|contraire|inverse|ne .* pas)\b", re.I)
-_RE_ABST_PRES = re.compile(r"\b(pas dans|pas d'info|pas cette info|ne sais pas|aucune preuve|abstention|manque|verifier|vérifier|<cherche>)\b", re.I)
+_RE_NON_PRES = re.compile(r"\b(non|faux|pas vrai|errone|erroné|refute|réfuté|incorrect|contraire|inverse|ne .* pas|impossible|refus[ée]|bloqué|unsat)\b", re.I)
+_RE_ABST_PRES = re.compile(r"\b(pas dans|pas d'info|pas cette info|ne sais pas|sais pas|aucune preuve|abstention|manque|verifier|vérifier|<cherche>)\b", re.I)
 
 
 def verifier_invariance_signe(preuve: PreuveAmont, texte_bouche: str) -> Tuple[bool, str]:
@@ -157,49 +161,76 @@ def verifier_invariance_signe(preuve: PreuveAmont, texte_bouche: str) -> Tuple[b
 PROMPT_SYSTEM_BOUCHE_AVAL = (
     "Tu es la voix finale d'Alix, partenaire locale de Christian. "
     "Tout le raisonnement et la vérification ont DÉJÀ été faits en amont. "
-    "Ton seul rôle est d'habiller la SYNTHESE_VERIFIEE en 1 à 3 phrases claires en français naturel "
-    "avec une touche québécoise sobre (50/50), sans flatterie ni jargon corporate. "
-    "INTERDICTION ABSOLUE : n'ajoute aucun fait extérieur et ne trahis JAMAIS le STATUT_VERROUILLE ni le SIGNE_LOGIQUE. "
-    "Si SIGNE_LOGIQUE est REFUTATION_OBLIGATOIRE, commence clairement par Non / Faux. "
-    "Si STATUT_VERROUILLE est ABSTENTION, dis franchement que tu n'as pas de preuve ancrée et n'invente rien."
+    "Habille la SYNTHESE_VERIFIEE en 1 à 3 phrases claires en français/québécois 50/50 "
+    "sans jamais ajouter de fait extérieur ni trahir le STATUT_VERROUILLE."
 )
 
 
 # ==============================================================================
-# 3. PIPELINE UNIFIÉ ALIX-LOGOMATE (VRAI FLUX AMONT -> AVAL)
+# 3. PIPELINE UNIFIÉ COMPLET ALIX-LOGOMATE V2 (100 % 0-TOKEN)
 # ==============================================================================
 
+_BUS_PREFIXES = ("smt:", "stoich:", "lmh:", "causal:", "nist:", "oeis:", "ast:", "maxsat:")
+_KSIL_PREFIXES = ("eco:", "lean:", "github:", "def ")
+
+
 class AlixLogomatePipeline:
-    """Orchestre tous les organes 0-token en amont, puis appelle la bouche uniquement en aval."""
+    """Orchestre TOUS les organes 0-token de l'audit en amont, puis appelle la bouche uniquement en aval."""
 
     def __init__(
         self,
         substrat_2d: SubstratConceptuelMmap,
         bouche: Any = None,
         source_cherche: Optional[Callable[[str], Optional[str]]] = None,
+        enable_web: bool = False,
         enable_c_core: bool = True,
         enable_formal: bool = True,
         enable_traducteur_sens: bool = True,
+        enable_ksil_os: bool = True,
+        enable_bus_unifie: bool = True,
+        enable_cortex_bridge: bool = True,
+        enable_arborescence: bool = True,
+        enable_immunite: bool = True,
     ):
         self.substrat_2d = substrat_2d
         self.moteur_2d = MoteurRaisonnement2D(substrat_2d)
         self.bouche = bouche
-        self.source_cherche = source_cherche
 
+        # Cascade souveraine hors-ligne (Wikipédia FR Parquet + Cathédrale locale + Web optionnel)
+        self._cascade_sources = CascadeSources0LLM(enable_web=enable_web)
+        self.source_cherche = source_cherche if source_cherche is not None else self._cascade_sources
+
+        # Résolution dynamique C:\Alix OU D:\ de tous les dossiers d'organes
         self.dir_lmh = _find_organe_dir("LMH_Cosmos_Traducteur")
         self.dir_ts = _find_organe_dir("Traducteur_Sens")
         self.dir_v4 = _find_organe_dir("Cerveau_Alix_V4")
         self.dir_ccore = _find_organe_dir("C_Alix_Core")
+        self.dir_ksil = _find_organe_dir("Modele_KSIL_Sans_Tokens")
+        self.dir_eco = _find_organe_dir("Moteur_Predictif_Ecosystemique")
+        self.dir_unif = _find_organe_dir(r"SAUVEGARDE_ALIX\Cerveau Alix\_Unification_Alix\src")
+        self.dir_kernel_comm = _find_organe_dir(r"Kernel_Alix_Commercialisable\src")
 
-        _add_sys_path(self.dir_lmh)
-        if self.dir_ts is not None:
-            _add_sys_path(self.dir_ts.parent)
-        _add_sys_path(self.dir_v4)
-        if self.dir_v4 is not None:
-            _add_sys_path(self.dir_v4 / "c_alix_core")
-        _add_sys_path(self.dir_ccore)
+        for _d in (
+            self.dir_kernel_comm,
+            (self.dir_kernel_comm / "alix" / "daemons") if self.dir_kernel_comm else None,
+            (self.dir_kernel_comm / "alix" / "solveurs") if self.dir_kernel_comm else None,
+            self.dir_lmh,
+            self.dir_ts.parent if self.dir_ts else None,
+            self.dir_v4,
+            (self.dir_v4 / "c_alix_core") if self.dir_v4 else None,
+            (self.dir_v4 / "capacites_forgees") if self.dir_v4 else None,
+            self.dir_ccore,
+            self.dir_ksil,
+            self.dir_eco,
+            (self.dir_unif / "alix" / "solveurs") if self.dir_unif else None,
+            self.dir_unif,  # inséré en dernier -> position 0 pour le package `alix` canonique !
+        ):
+            _add_sys_path(_d)
 
-        # Chargement paresseux et tolérant de chaque organe amont 0-token
+        # Couche 4 : Immunité & Sécurité Souveraine (TH117, PSI, VERITAS, F9, Lucifer, Panthéon)
+        self.immunite = ImmuniteLogomate() if enable_immunite else None
+
+        # Handles des organes Amont 0-token
         self._lmh_normalize = None
         self._lmh_out_of_core = None
         self._ts_traduire = None
@@ -212,14 +243,42 @@ class AlixLogomatePipeline:
         self._logomate_v17 = None
         self._c_bridge = None
         self._c_synth = None
+        self._ksil_os = None
+        self._bus_unifie = None
+        self._bridge_math = None
+        self._bridge_logic = None
+        self._bridge_lmh = None
+        self._bridge_ast = None
+        self._bridge_ungrounded = None
+        self._arbo_available = False
+        self._arbo_instance = None
 
         self._init_lmh()
-        if enable_traducteur_sens:
-            self._init_traducteur_sens()
+        if enable_bus_unifie:
+            self._init_bus_unifie()
+        if enable_ksil_os:
+            self._init_ksil_os()
         if enable_formal:
             self._init_formal()
+        if enable_cortex_bridge:
+            self._init_cortex_bridge()
+        if enable_traducteur_sens:
+            self._init_traducteur_sens()
         if enable_c_core:
             self._init_c_core()
+        if enable_arborescence:
+            self._init_arborescence_flag()
+
+    def close(self) -> None:
+        if self._ksil_os is not None:
+            try:
+                self._ksil_os.close()
+            except Exception:
+                pass
+
+    # ------------------------------------------------------------------
+    # INITIALISATION PROPRE ET PORTABLE (C:\Alix OU D:\) DE CHAQUE ORGANE
+    # ------------------------------------------------------------------
 
     def _init_lmh(self) -> None:
         try:
@@ -227,6 +286,88 @@ class AlixLogomatePipeline:
             from lmh_cosmos.lang_qc import detect_out_of_core
             self._lmh_normalize = normalize_qc
             self._lmh_out_of_core = detect_out_of_core
+        except Exception:
+            pass
+
+    def _init_bus_unifie(self) -> None:
+        if self.dir_v4 is None:
+            return
+        try:
+            import alix_bus_unifie_total as abut
+
+            # Redirection dynamique vers C:\Alix ou D:\
+            abut.CERVEAU_DIR = self.dir_v4
+            if self.dir_lmh:
+                abut.LMH_COSMOS_DIR = self.dir_lmh
+            if self.dir_ccore:
+                abut.C_ALIX_CORE_DIR = self.dir_ccore
+            if self.dir_eco:
+                abut.ECO_DIR = self.dir_eco
+            if self.dir_unif:
+                abut.UNIF_SRC = self.dir_unif
+            if self.dir_ksil:
+                abut.DB_DIR = self.dir_ksil / "shards_cathedrale_v4"
+            if self.dir_ts:
+                abut.ARCHIVE_SENS_DB = self.dir_ts / "Etat" / "archive_sens_universel.db"
+            abut.CAUSAL_DB = self.dir_v4 / "alix_causal_backend_v10.db"
+
+            self._bus_unifie = abut.get_bus_unifie()
+        except Exception:
+            self._bus_unifie = None
+
+    def _init_ksil_os(self) -> None:
+        if self.dir_ksil is None:
+            return
+        try:
+            # S'assurer que D:\Moteur_Predictif_Ecosystemique et D:\Modele_KSIL_Sans_Tokens sont en tête de sys.path AVANT l'import
+            for d in (self.dir_eco, self.dir_unif, self.dir_ksil):
+                if d is not None:
+                    s = str(d)
+                    if s in sys.path:
+                        sys.path.remove(s)
+                    sys.path.insert(0, s)
+            import ksil_os as kos
+
+            if self.dir_eco:
+                kos.ECO_DIR = self.dir_eco
+            if self.dir_unif:
+                kos.ALIX_SRC = self.dir_unif
+            mmap_p = self.dir_ksil / "alix_ksil_unifie.bin"
+            self._ksil_os = kos.KSILUnifiedOS(mmap_path=mmap_p, enable_heimdall=False)
+        except Exception:
+            self._ksil_os = None
+
+    def _init_formal(self) -> None:
+        try:
+            from compilateur_nl_formel import (
+                analyser_causalite_signee,
+                compiler_probleme_formel_nl,
+            )
+            from alix_logomate import AlixLogomate
+            self._compilateur_nl = compiler_probleme_formel_nl
+            self._causalite_signee = analyser_causalite_signee
+            self._logomate_v17 = AlixLogomate()
+        except Exception:
+            pass
+
+    def _init_cortex_bridge(self) -> None:
+        if self.dir_v4 is None:
+            return
+        try:
+            import alix_kernel_cortex_bridge as akcb
+
+            if self.dir_unif:
+                akcb.ALIX_SRC = self.dir_unif
+            if self.dir_ksil:
+                akcb.KSIL_DIR = self.dir_ksil
+                akcb.DB_DIR = self.dir_ksil / "shards_cathedrale_v4"
+            akcb.CERVEAU_DIR = self.dir_v4
+
+            self._bridge_math = akcb.try_solve_natural_math
+            self._bridge_logic = akcb.try_solve_natural_logic
+            self._bridge_lmh = akcb.try_lmh_general_modal
+            self._bridge_ast = akcb.try_live_python_ast
+            self._bridge_ungrounded = getattr(akcb, "detect_ungrounded_entity_or_future", None)
         except Exception:
             pass
 
@@ -243,19 +384,6 @@ class AlixLogomatePipeline:
             self._trame_exec = executer_trame_v2
             self._trame_norm = normaliser_trame_v2_runtime
             self._trame_val = valider_trame_v2
-        except Exception:
-            pass
-
-    def _init_formal(self) -> None:
-        try:
-            from compilateur_nl_formel import (
-                analyser_causalite_signee,
-                compiler_probleme_formel_nl,
-            )
-            from alix_logomate import AlixLogomate
-            self._compilateur_nl = compiler_probleme_formel_nl
-            self._causalite_signee = analyser_causalite_signee
-            self._logomate_v17 = AlixLogomate()
         except Exception:
             pass
 
@@ -283,19 +411,65 @@ class AlixLogomatePipeline:
         except Exception:
             self._c_bridge = None
 
-    def organes_actifs(self) -> Dict[str, bool]:
-        return {
+    def _init_arborescence_flag(self) -> None:
+        if self.dir_v4 is not None and (self.dir_v4 / "alix_arborescence_systemique.py").exists():
+            self._arbo_available = True
+
+    def _get_arbo(self) -> Any:
+        if not self._arbo_available:
+            return None
+        if self._arbo_instance is not None:
+            return self._arbo_instance
+        try:
+            import sqlite3
+            from alix_arborescence_systemique import AlixPenseeArborescente
+            from cerveau_v4_engine import AlixCerveauV4
+
+            cerveau = AlixCerveauV4(self.dir_v4)
+            db_dir = (self.dir_ksil / "shards_cathedrale_v4") if self.dir_ksil else None
+            cons = []
+            for name in (
+                "cathedrale_generics_atomic.db",
+                "cathedrale_manuels_logique.db",
+                "cathedrale_wikipedia_souveraine.db",
+                "cathedrale_conceptnet_mit.db",
+            ):
+                p = (db_dir / name) if db_dir else None
+                cons.append(sqlite3.connect(str(p)) if (p and p.exists()) else None)
+            self._arbo_instance = AlixPenseeArborescente(
+                cerveau_v4=cerveau,
+                con_props=cons[0],
+                con_man=cons[1],
+                con_wiki=cons[2],
+                con_sav=cons[3],
+            )
+            return self._arbo_instance
+        except Exception:
+            self._arbo_available = False
+            return None
+
+    def organes_actifs(self) -> Dict[str, Any]:
+        base = {
             "lmh_normaliseur_qc": self._lmh_normalize is not None,
-            "traducteur_sens_0llm": self._ts_traduire is not None,
-            "logomate_v17_formel": self._logomate_v17 is not None,
-            "c_core_10_cartouches": self._c_bridge is not None,
+            "bus_unifie_22_solveurs": self._bus_unifie is not None,
+            "ksil_os_mmap_cegis_eco": self._ksil_os is not None,
+            "logomate_v17_hades_poseidon": self._logomate_v17 is not None,
+            "cortex_bridge_math_logic_ast": self._bridge_math is not None,
+            "traducteur_sens_18_domaines": self._ts_traduire is not None,
             "substrat_2d_mmap": True,
+            "c_core_10_cartouches_dll": self._c_bridge is not None,
+            "arborescence_v15_lazy": self._arbo_available,
             "distillateur_amont_0llm": True,
             "bouche_aval_active": self.bouche is not None,
+            "bouche_type": type(self.bouche).__name__ if self.bouche is not None else "Niveau0",
         }
+        if self.immunite is not None:
+            base["immunite"] = self.immunite.organes_actifs()
+        base["sources_0llm"] = self._cascade_sources.organes_actifs()
+        return base
 
     # ------------------------------------------------------------------
-    # ÉTAGE 1..3 : RÉSOLUTION 100 % AMONT (0 TOKEN)
+    # ÉTAGE 0..3 : RÉSOLUTION 100 % AMONT (0 TOKEN)
     # ------------------------------------------------------------------
 
     def resoudre_amont(self, question: str, auto_apprendre: bool = True) -> PreuveAmont:
@@ -310,44 +484,78 @@ class AlixLogomatePipeline:
                 elapsed_amont_ms=0.0,
             )
 
-        # 1A. Normalisation québécoise 0-LLM (LMH-Cosmos)
+        # 0. Audit épistémique d'entrée (VERITAS + F1..F9 + Lucifer Nœud D — zéro censure)
+        alertes_in: List[str] = []
+        if self.immunite is not None:
+            aud = self.immunite.auditer_entree(raw_q)
+            alertes_in = aud.get("alertes") or []
+
+        low_raw = raw_q.lower()
+
+        # 1A. Préfixes directs Bus / KSIL (`eco:`, `lean:`, `github:`, `def `, `smt:`, `stoich:`, `lmh:`...)
+        # Court-circuite la normalisation QC qui altérerait le code ou les symboles formels !
+        is_direct_formal_cmd = low_raw.startswith(_BUS_PREFIXES) or low_raw.startswith(_KSIL_PREFIXES) or (
+            ("->" in raw_q or "=>" in raw_q) and ("," in raw_q or ";" in raw_q)
+        )
+
         q_norm = raw_q
         registre = "R2_BANC_DE_BOIS"
-        if self._lmh_normalize is not None:
-            nr = self._lmh_normalize(raw_q)
-            registre = nr.detected_register.name
-            if nr.status == "AMBIGUOUS_INPUT":
-                toks = ", ".join(f"'{a.token}' ({' / '.join(a.candidates)})" for a in nr.ambiguous_tokens)
-                return PreuveAmont(
-                    question_brute=raw_q,
-                    question_normalisee=nr.normalized_text,
-                    registre_qc=registre,
-                    organe_source="LMH_Normaliseur_QC",
-                    statut="AMBIGU",
-                    signe_logique=0,
-                    synthese_niveau0=f"Ambiguïté d'entrée détectée sur {toks} — précise le sens voulu avant que je tranche.",
-                    elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
-                )
-            q_norm = nr.normalized_text or raw_q
+        if not is_direct_formal_cmd:
+            # 1B. Normalisation québécoise 0-LLM (LMH-Cosmos)
+            if self._lmh_normalize is not None:
+                nr = self._lmh_normalize(raw_q)
+                registre = nr.detected_register.name
+                if nr.status == "AMBIGUOUS_INPUT":
+                    toks = ", ".join(f"'{a.token}' ({' / '.join(a.candidates)})" for a in nr.ambiguous_tokens)
+                    return PreuveAmont(
+                        question_brute=raw_q,
+                        question_normalisee=nr.normalized_text,
+                        registre_qc=registre,
+                        organe_source="LMH_Normaliseur_QC",
+                        statut="AMBIGU",
+                        signe_logique=0,
+                        synthese_niveau0=f"Ambiguïté d'entrée détectée sur {toks} — précise le sens voulu avant que je tranche.",
+                        alertes_lucifer=alertes_in,
+                        elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                    )
+                q_norm = nr.normalized_text or raw_q
 
-        # 1B. Détection honnête hors-noyau (ironie / contrefactuel)
-        if self._lmh_out_of_core is not None:
-            ooc = self._lmh_out_of_core(raw_q)
-            if ooc is not None:
-                return PreuveAmont(
-                    question_brute=raw_q,
-                    question_normalisee=q_norm,
-                    registre_qc=registre,
-                    organe_source="LMH_OutOfCore",
-                    statut="OUT_OF_CORE",
-                    signe_logique=0,
-                    synthese_niveau0=f"Hors noyau logique ({ooc.category.name}) : {ooc.reason}.",
-                    elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
-                )
+            # 1C. Détection honnête hors-noyau (ironie / contrefactuel / focus)
+            if self._lmh_out_of_core is not None:
+                ooc = self._lmh_out_of_core(raw_q)
+                if ooc is not None:
+                    return PreuveAmont(
+                        question_brute=raw_q,
+                        question_normalisee=q_norm,
+                        registre_qc=registre,
+                        organe_source="LMH_OutOfCore",
+                        statut="OUT_OF_CORE",
+                        signe_logique=0,
+                        synthese_niveau0=f"Hors noyau logique ({ooc.category.name}) : {ooc.reason}.",
+                        alertes_lucifer=alertes_in,
+                        elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                    )
 
-        # 1C. Détection d'action PC directe (<OP_JSON>, 0 token)
+        # 1D. Détection d'action PC (<OP_JSON>, 0 token) VERROUILLÉE PAR GARDIEN TH117 (Lean 4)
         op_pc = detecter_action_outil_pc(q_norm) or detecter_action_outil_pc(raw_q)
         if op_pc is not None:
+            op_name = str(op_pc.get("op") or "unknown")
+            target = str(op_pc.get("target") or "")
+            if self.immunite is not None:
+                ok_g, motif_g = self.immunite.autoriser_action_pc(op_name, target)
+                if not ok_g:
+                    return PreuveAmont(
+                        question_brute=raw_q,
+                        question_normalisee=q_norm,
+                        registre_qc=registre,
+                        organe_source="Gardien_TH117",
+                        statut="REFUTE",
+                        signe_logique=-1,
+                        synthese_niveau0=f"Action PC refusée par le Gardien TH117 : {motif_g}.",
+                        faits_prouves=[motif_g],
+                        alertes_lucifer=alertes_in,
+                        elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                    )
             op_json = f"<OP_JSON>{json.dumps(op_pc, ensure_ascii=False)}</OP_JSON>"
             return PreuveAmont(
                 question_brute=raw_q,
@@ -361,7 +569,66 @@ class AlixLogomatePipeline:
                 elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
             )
 
-        # 2A. Solveurs Formels Exacts V17 (LP Poséidon, SAT/CDCL Hadès C99, SymPy)
+        # 2A. Bus Unifié Total (22 Solveurs Kernel sur préfixes explicites `stoich:`, `smt:`, `lmh:`...)
+        if self._bus_unifie is not None and low_raw.startswith(_BUS_PREFIXES):
+            try:
+                bres = self._bus_unifie.dispatch_solveur(raw_q)
+                if bres and bres.get("answer"):
+                    st_b = "REFUTE" if str(bres.get("status", "")).upper() in ("CONTREDIT", "UNSAT", "FAUX") else "PROUVE"
+                    return PreuveAmont(
+                        question_brute=raw_q,
+                        question_normalisee=q_norm,
+                        registre_qc=registre,
+                        organe_source=f"Bus_Unifie/{bres.get('mode', 'SOLVEUR')}",
+                        statut=st_b,
+                        signe_logique=-1 if st_b == "REFUTE" else 1,
+                        synthese_niveau0=str(bres["answer"]),
+                        faits_prouves=[str(bres["answer"])],
+                        alertes_lucifer=alertes_in,
+                        elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                        details={"bus": bres},
+                    )
+            except Exception:
+                pass
+
+        # 2B. ALIX KSIL OS v1.2 (SAT `A->B`, Algèbre `LHS=RHS`, `lean:`, `github:`, `eco:`, `def ` CEGIS AST)
+        if self._ksil_os is not None and (
+            is_direct_formal_cmd
+            or ("=" in raw_q and not re.search(r"\b(est[- ]ce|quel|comment|pourquoi|maximiser|minimiser)\b", low_raw))
+        ):
+            try:
+                kres = self._ksil_os.query(raw_q)
+                kst = str(kres.get("status") or "").upper()
+                if kst in ("VALIDE", "CONTREDIT", "REPARE", "OK"):
+                    dom = str(kres.get("domain") or "KSIL")
+                    detail = str(
+                        kres.get("detail")
+                        or kres.get("favori")
+                        or kres.get("repaired_code")
+                        or kres.get("proof")
+                        or kres.get("route")
+                        or kst
+                    )
+                    if dom == "CAUSALITE_ECOSYSTEMIQUE":
+                        detail = f"{kres.get('title', 'scénario')} (zoom {kres.get('zoom')}, régime {kres.get('regime')}) : scénario dominant {kres.get('favori')}"
+                    st_k = "REFUTE" if kst == "CONTREDIT" else "PROUVE"
+                    return PreuveAmont(
+                        question_brute=raw_q,
+                        question_normalisee=q_norm,
+                        registre_qc=registre,
+                        organe_source=f"KSIL_OS/{dom}",
+                        statut=st_k,
+                        signe_logique=-1 if st_k == "REFUTE" else 1,
+                        synthese_niveau0=f"[KSIL {dom} | {kst}] {detail}",
+                        faits_prouves=[detail],
+                        alertes_lucifer=alertes_in,
+                        elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                        details={"ksil": kres},
+                    )
+            except Exception:
+                pass
+
+        # 2C. Solveurs Formels Exacts V17 (LP Poséidon, SAT/CDCL Hadès C99, SymPy)
         if self._compilateur_nl is not None and self._logomate_v17 is not None:
             for cand_q in (raw_q, q_norm):
                 spec = self._compilateur_nl(cand_q)
@@ -379,11 +646,41 @@ class AlixLogomatePipeline:
                             signe_logique=signe,
                             synthese_niveau0=f"[{preuve_f.organe} | {preuve_f.statut}] {preuve_f.resume}",
                             faits_prouves=[preuve_f.resume],
+                            alertes_lucifer=alertes_in,
                             elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
                             details={"donnees": preuve_f.donnees},
                         )
 
-        # 2B. Traducteur_Sens (0 LLM) -> Trame Unifiée KSIL×KAIROS×ALIX-IR v2 (18 domaines)
+        # 2D. Cortex Bridge (Maths naturelles FR/EN + Logique/Syllogismes + LMH Modal + AST Live)
+        for tag_b, fn_b in (
+            ("MATH_EXACT", self._bridge_math),
+            ("LOGIQUE_FORMELLE", self._bridge_logic),
+            ("LMH_MODAL", self._bridge_lmh),
+        ):
+            if fn_b is None:
+                continue
+            try:
+                br = fn_b(q_norm) or fn_b(raw_q)
+                if isinstance(br, dict) and br.get("answer") and str(br.get("status", "VALIDE")).upper() != "INCONNU":
+                    ans = str(br["answer"]).strip()
+                    st_br = "REFUTE" if str(br.get("status", "")).upper() in ("CONTREDIT", "FAUX", "UNSAT") else "PROUVE"
+                    return PreuveAmont(
+                        question_brute=raw_q,
+                        question_normalisee=q_norm,
+                        registre_qc=registre,
+                        organe_source=f"Cortex_Bridge/{tag_b}",
+                        statut=st_br,
+                        signe_logique=-1 if st_br == "REFUTE" else 1,
+                        synthese_niveau0=ans,
+                        faits_prouves=[ans],
+                        alertes_lucifer=alertes_in,
+                        elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                        details={"bridge": br},
+                    )
+            except Exception:
+                pass
+
+        # 2E. Traducteur_Sens (0 LLM) -> Trame Unifiée KSIL×KAIROS×ALIX-IR v2 (18 domaines)
         if self._ts_traduire is not None and self._trame_exec is not None:
             try:
                 fiche_s = self._ts_traduire(raw_q)
@@ -406,13 +703,14 @@ class AlixLogomatePipeline:
                                 signe_logique=1,
                                 synthese_niveau0=f"[{dom}] Résultat exact prouvé : {res_str}" + (f" ({proofs[0]})" if proofs else ""),
                                 faits_prouves=[f"Résultat exact = {res_str}"] + proofs[:3],
+                                alertes_lucifer=alertes_in,
                                 elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
                                 details={"trame": trame, "exec": ex},
                             )
             except Exception:
                 pass
 
-        # 2C. Substrat Conceptuel 2D Vivant (.mmap M+/M- local : concepts de Christian + appris 1-shot)
+        # 2F. Substrat Conceptuel 2D Vivant (.mmap M+/M- local : concepts de Christian + appris 1-shot)
         chaine_2d = self.moteur_2d.raisonner(q_norm)
         if chaine_2d.verdict in ("PROUVE", "REFUTE"):
             if chaine_2d.verdict == "REFUTE":
@@ -441,26 +739,32 @@ class AlixLogomatePipeline:
                 signe_logique=signe,
                 synthese_niveau0=synth,
                 faits_prouves=faits,
+                alertes_lucifer=alertes_in,
                 elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
                 details={"chaine_2d": chaine_2d},
             )
 
-        # 2D. 10 Cartouches C99 (`alix_core.dll` : Alg32 + Cartouche #10 Quant + #9 Laudan + Lucifer)
+        # 2G. 10 Cartouches C99 (`alix_core.dll` : Alg32 + Cartouche #10 Quant + #9 Laudan + Lucifer)
         if self._c_bridge is not None and self._c_synth is not None:
             r_c = self._c_bridge.think(q_norm, log_zeros=False, auto_learn=False)
             ql = r_c.get("quant_law") or {}
             pl = r_c.get("plural") or {}
             verdict_c = r_c.get("verdict", "ABSTENTION")
             luc = r_c.get("lucifer") or {}
-            luc_alerts = [
-                f"{s.get('code')}: {s.get('label')}" for s in (luc.get("node_d_signals") or [])
-            ]
+            luc_alerts = list(dict.fromkeys(
+                alertes_in + [f"{s.get('code')}: {s.get('label')}" for s in (luc.get("node_d_signals") or [])]
+            ))
 
             has_c_proof = (
                 (ql.get("matched"))
                 or (verdict_c in ("VERDICT", "HYPOTHESE"))
                 or bool(pl.get("is_pluralist"))
             )
+            # Pour une question purement définitionnelle ("C'est quoi X ?" / "Explique-moi X"),
+            # ne pas court-circuiter Wikipédia FR par un simple lien lexical 1-saut sans loi quantitative ni conflit Laudan !
+            is_def_question = bool(re.match(r"^(?:c'est\s+quoi|cest\s+quoi|qu'est-ce\s+que|explique(?:-moi)?)\b", low_raw))
+            if is_def_question and not ql.get("matched") and not pl.get("is_pluralist"):
+                has_c_proof = False
             if has_c_proof:
                 synth_c = self._c_synth(q_norm, r_c)
                 faits_c: List[str] = []
@@ -490,17 +794,50 @@ class AlixLogomatePipeline:
                     details={"c_core": r_c},
                 )
 
-        # 3. Auto-Apprentissage 100 % 0-LLM si source branchée (ZÉRO bouche en amont !)
-        if auto_apprendre and self.source_cherche is not None and chaine_2d.requete_cherche:
-            extrait = self.source_cherche(chaine_2d.requete_cherche)
-            if extrait and not _extrait_pertinent(extrait, chaine_2d.requete_cherche):
-                extrait = None  # garde anti-pollution : l'extrait ne parle pas du sujet
+        # 2H. Garde entité inconnue / année future avant auto-apprentissage
+        if self._bridge_ungrounded is not None:
+            try:
+                ug = self._bridge_ungrounded(q_norm)
+                if ug:
+                    return PreuveAmont(
+                        question_brute=raw_q,
+                        question_normalisee=q_norm,
+                        registre_qc=registre,
+                        organe_source="Garde_AntiHallucination",
+                        statut="ABSTENTION",
+                        signe_logique=0,
+                        synthese_niveau0=f"Abstention souveraine : {ug}",
+                        requete_cherche=chaine_2d.requete_cherche or q_norm,
+                        alertes_lucifer=alertes_in,
+                        elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                    )
+            except Exception:
+                pass
+
+        # 3. Auto-Apprentissage 100 % 0-LLM (Wikipédia FR Parquet 769 Mo -> Cathédrale locale -> Web Ouvert)
+        # Ne déclencher la distillation définitionnelle que si la question n'est pas un pur jugement rhétorique non ancré
+        is_rhetorical_check = bool(alertes_in) and bool(re.search(r"\b(est-elle\s+vraie|est-il\s+vrai|vrai\s+ou\s+faux)\b", low_raw))
+        sujet_clean_cher = re.sub(
+            r"\b(?:pour\s+hayden|explique\s+simplement|en\s+simple|s'il\s+te\s+pla[îi]t)\b",
+            "",
+            chaine_2d.requete_cherche or "",
+            flags=re.I,
+        ).strip(" ?!.,;")
+        if auto_apprendre and (not is_rhetorical_check) and self.source_cherche is not None and sujet_clean_cher:
+            extrait = self.source_cherche(sujet_clean_cher)
+            if extrait and not _extrait_pertinent(extrait, sujet_clean_cher):
+                extrait = None  # garde anti-pollution stricte
             if extrait:
+                # Audit Lucifer / F9 sur la source avant gravure (zéro censure, visibilité totale)
+                if self.immunite is not None:
+                    aud_src = self.immunite.auditer_entree(extrait)
+                    alertes_in = list(dict.fromkeys(alertes_in + (aud_src.get("alertes") or [])))
+                src_tag = getattr(self.source_cherche, "last_source_name", "") or "DISTILLATEUR_AMONT_0LLM"
                 fiche, raw_2d, errs = distiller_en_alix_2d_0llm(
                     extrait,
-                    sujet=chaine_2d.requete_cherche,
+                    sujet=sujet_clean_cher,
                     echelle_hint=chaine_2d.echelle,
-                    provenance="DISTILLATEUR_AMONT_0LLM",
+                    provenance=src_tag,
                 )
                 if fiche is not None:
                     grav = self.substrat_2d.graver_1shot(fiche)
@@ -509,13 +846,14 @@ class AlixLogomatePipeline:
                         question_brute=raw_q,
                         question_normalisee=q_norm,
                         registre_qc=registre,
-                        organe_source=f"Apprentissage_0LLM/{grav['status']}",
+                        organe_source=f"Apprentissage_0LLM/{grav['status']}:{src_tag}",
                         statut="PROUVE",
                         signe_logique=1,
                         synthese_niveau0=synth_new,
                         faits_prouves=[synth_new],
+                        alertes_lucifer=alertes_in,
                         elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
-                        details={"gravure": grav, "raw_2d": raw_2d},
+                        details={"gravure": grav, "raw_2d": raw_2d, "source_0llm": src_tag},
                     )
 
         # 4. Abstention souveraine honnête (0 hallucination)
@@ -530,26 +868,33 @@ class AlixLogomatePipeline:
                 f"Abstention souveraine (0 invention) : aucune preuve ancrée trouvée pour « {chaine_2d.requete_cherche or q_norm} »."
             ),
             requete_cherche=chaine_2d.requete_cherche,
+            alertes_lucifer=alertes_in,
             elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
         )
 
     # ------------------------------------------------------------------
-    # ÉTAGE 5 : LA BOUCHE (STRICTEMENT EN AVAL — HABILLAGE UNIQUEMENT)
+    # ÉTAGE 5 : LA BOUCHE (STRICTEMENT EN AVAL — 0 TOKEN PAR DÉFAUT)
     # ------------------------------------------------------------------
 
     def verbaliser_aval(self, preuve: PreuveAmont) -> Tuple[str, Dict[str, Any]]:
         """Transforme `PreuveAmont` en parole humaine. Jamais appelé pour calculer ou distiller."""
-        # Contrat machine strict pour ACTION_PC (<OP_JSON> intact)
         if preuve.statut == "ACTION_PC" or self.bouche is None:
-            return preuve.synthese_niveau0, {"niveau_bouche": 0, "tokens_bouche": 0, "invariance_ok": True}
+            return preuve.synthese_niveau0, {"niveau_bouche": 0, "tokens_bouche": 0, "invariance_ok": True, "psi_ok": True}
 
-        # Voie souveraine 100 % 0-token : Bouche Vivante .mmap (reçoit PreuveAmont structuré, 0 prompt LLM)
+        # Voie souveraine 100 % 0-token : Bouche Vivante .mmap
         if hasattr(self.bouche, "verbaliser_preuve"):
-            return self.bouche.verbaliser_preuve(preuve, verifier_signe_fn=verifier_invariance_signe)
+            texte, meta = self.bouche.verbaliser_preuve(preuve, verifier_signe_fn=verifier_invariance_signe)
+            if self.immunite is not None:
+                psi_ok, psi_v = self.immunite.auditer_sortie_psi(texte)
+                meta["psi_ok"] = psi_ok
+                if not psi_ok:
+                    meta["psi_violations"] = psi_v
+                    return preuve.synthese_niveau0, meta
+            return texte, meta
 
-        # Les ambiguïtés et hors-noyau sortent sans altération pour les bouches neurales héritées
+        # Bouches neurales héritées (optionnelles uniquement)
         if preuve.statut in ("AMBIGU", "OUT_OF_CORE"):
-            return preuve.synthese_niveau0, {"niveau_bouche": 0, "tokens_bouche": 0, "invariance_ok": True}
+            return preuve.synthese_niveau0, {"niveau_bouche": 0, "tokens_bouche": 0, "invariance_ok": True, "psi_ok": True}
 
         t0 = time.perf_counter()
         user_prompt = (
@@ -558,7 +903,6 @@ class AlixLogomatePipeline:
             f"Formulation naturelle d'Alix :"
         )
         try:
-            # Compatible Rwkv7LaserAdapter (méthode _run) ou tout adaptateur exposant _chat / habiller_preuve
             if hasattr(self.bouche, "habiller_preuve"):
                 texte = self.bouche.habiller_preuve(PROMPT_SYSTEM_BOUCHE_AVAL, user_prompt)
             elif hasattr(self.bouche, "_run"):
@@ -566,29 +910,33 @@ class AlixLogomatePipeline:
             elif hasattr(self.bouche, "_chat"):
                 texte = self.bouche._chat(PROMPT_SYSTEM_BOUCHE_AVAL, user_prompt, max_tokens=160, temperature=0.15)
             else:
-                return preuve.synthese_niveau0, {"niveau_bouche": 0, "tokens_bouche": 0, "invariance_ok": True}
+                return preuve.synthese_niveau0, {"niveau_bouche": 0, "tokens_bouche": 0, "invariance_ok": True, "psi_ok": True}
         except Exception as exc:
             return preuve.synthese_niveau0, {
                 "niveau_bouche": 0,
                 "fallback_reason": f"erreur bouche: {exc}",
                 "invariance_ok": True,
+                "psi_ok": True,
             }
 
         ok_signe, motif = verifier_invariance_signe(preuve, texte)
+        psi_ok, psi_v = self.immunite.auditer_sortie_psi(texte) if self.immunite is not None else (True, [])
         dt_ms = round((time.perf_counter() - t0) * 1000.0, 2)
-        if not ok_signe:
+        if not ok_signe or not psi_ok:
             return preuve.synthese_niveau0, {
                 "niveau_bouche": 0,
                 "bouche_rejetee": texte,
-                "motif_rejet": motif,
+                "motif_rejet": motif if not ok_signe else f"PSI violation: {psi_v}",
                 "elapsed_bouche_ms": dt_ms,
-                "invariance_ok": False,
+                "invariance_ok": ok_signe,
+                "psi_ok": psi_ok,
             }
 
         return texte, {
             "niveau_bouche": 1,
             "elapsed_bouche_ms": dt_ms,
             "invariance_ok": True,
+            "psi_ok": True,
             "stats_bouche": getattr(self.bouche, "last_stats", None),
         }
 

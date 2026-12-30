@@ -118,7 +118,7 @@ def main() -> None:
     pipe = AlixLogomatePipeline(
         substrat_2d=sub,
         bouche=bouche_adapter,
-        source_cherche=(cherche_web_fr if args.web else None),
+        enable_web=args.web,
     )
 
     show_trace = False
@@ -175,12 +175,12 @@ def main() -> None:
                     print(f"  [École Parole 1-coup] {res_c}")
                 continue
             if low == "/web on":
-                pipe.source_cherche = cherche_web_fr
-                print("  [Web 0-LLM : ACTIVÉ]")
+                pipe._cascade_sources.enable_web = True
+                print("  [Web Ouvert 0-LLM : ACTIVÉ]")
                 continue
             if low == "/web off":
-                pipe.source_cherche = None
-                print("  [Web 0-LLM : DÉSACTIVÉ]")
+                pipe._cascade_sources.enable_web = False
+                print("  [Web Ouvert 0-LLM : DÉSACTIVÉ (Cathédrale + Wiki FR hors-ligne toujours actifs)]")
                 continue
             if low.startswith("/enseigner "):
                 body = user_in[11:].strip()
@@ -204,6 +204,7 @@ def main() -> None:
                 print(f"  ── Bouche : {out['meta_bouche']} ──")
             print(f"\nAlix > {out['reponse']}")
     finally:
+        pipe.close()
         if laser_engine is not None:
             laser_engine.close()
         if bouche_vivante is not None:

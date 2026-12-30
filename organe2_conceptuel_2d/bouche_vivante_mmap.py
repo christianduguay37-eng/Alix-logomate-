@@ -314,15 +314,17 @@ class MorphologieFR:
             return texte
         s = re.sub(r"[ \t]+", " ", texte).strip()
 
-        # 1. Contractions obligatoires de + le/les, à + le/les (hors guillemets simples/formules)
-        s = re.sub(r"\bde\s+le\b", "du", s)
-        s = re.sub(r"\bDe\s+le\b", "Du", s)
-        s = re.sub(r"\bde\s+les\b", "des", s)
-        s = re.sub(r"\bDe\s+les\b", "Des", s)
-        s = re.sub(r"\bà\s+le\b", "au", s)
-        s = re.sub(r"\bÀ\s+le\b", "Au", s)
-        s = re.sub(r"\bà\s+les\b", "aux", s)
-        s = re.sub(r"\bÀ\s+les\b", "Aux", s)
+        # 1. Contractions obligatoires de + le/les, à + le/les
+        # NE PAS contracter 'de le' quand 'le' est pronom COD devant un verbe à l'infinitif ('de le garder', 'de le voir'!)
+        _INF_GUARD = r"(?![a-zàâäéèêëîïôöùûüÿœæ]+(?:er|ir|oir|dre|tre|pre|vre|faire|dire|voir|mettre|prendre|savoir)\b)"
+        s = re.sub(rf"\bde\s+le\s+{_INF_GUARD}", "du ", s)
+        s = re.sub(rf"\bDe\s+le\s+{_INF_GUARD}", "Du ", s)
+        s = re.sub(rf"\bde\s+les\s+{_INF_GUARD}", "des ", s)
+        s = re.sub(rf"\bDe\s+les\s+{_INF_GUARD}", "Des ", s)
+        s = re.sub(rf"\bà\s+le\s+{_INF_GUARD}", "au ", s)
+        s = re.sub(rf"\bÀ\s+le\s+{_INF_GUARD}", "Au ", s)
+        s = re.sub(rf"\bà\s+les\s+{_INF_GUARD}", "aux ", s)
+        s = re.sub(rf"\bÀ\s+les\s+{_INF_GUARD}", "Aux ", s)
 
         # 2. Élisions de / que / ne / je / ce + voyelle ou h muet (respectant h aspiré!)
         def _elide_match(m: re.Match) -> str:
@@ -431,11 +433,14 @@ class PlanParole:
 
 
 _RE_VERBE_CONJUGUE = re.compile(
-    r"\b(est|sont|fait|font|permet|permettent|provoque|provoquent|entraîne|entrainent|cause|causent|"
-    r"résout|resout|évite|evite|garde|gardent|perd|perdent|assure|assurent|utilise|utilisent|"
-    r"transforme|transforment|capte|captent|déplace|deplace|achemine|stocke|bloque|empêche|empeche|"
-    r"augmente|diminue|baisse|monte|donne|donnent|vaut|requiert|implique|peut|peuvent|doit|doivent|"
-    r"survit|grandit|tourne|fonctionne|travaille|conserve|réduit|reduit|protège|protege|relie|sépare)\b",
+    r"\b(est|sont|était|etait|fut|sera|serait|fait|font|permet|permettent|provoque|provoquent|"
+    r"entraîne|entrainent|cause|causent|résout|resout|évite|evite|garde|gardent|perd|perdent|"
+    r"assure|assurent|utilise|utilisent|transforme|transforment|capte|captent|déplace|deplace|"
+    r"achemine|stocke|bloque|empêche|empeche|augmente|diminue|baisse|monte|donne|donnent|vaut|"
+    r"requiert|implique|peut|peuvent|doit|doivent|survit|grandit|tourne|fonctionne|travaille|"
+    r"conserve|réduit|reduit|protège|protege|relie|sépare|désigne|designe|définit|definit|"
+    r"représente|represente|correspond|consiste|signifie|indique|montre|explique|appartient|"
+    r"contient|mesure|calcule|compare|dépend|depend|devient|reste|passe|prend|met|crée|cree)\b",
     re.I,
 )
 
@@ -453,21 +458,31 @@ def _toks_chevauchement(a: str, b: str) -> float:
 
 
 def _strip_redundant_subject(clause: str, sujet: str) -> str:
-    """Supprime le doublon 'Un routeur réseau est un équipement...' -> 'un équipement...'."""
+    """Supprime le doublon sujet+copule même avec préambule de domaine ou étymologie entre parenthèses/virgules."""
     c = (clause or "").strip().rstrip(".")
     if not c:
         return c
-    suj_base = re.sub(r"^(?:un|une|des|le|la|les|l'|l’)\s*", "", sujet.strip(), flags=re.I).strip()
+    # Retirer un éventuel préambule encyclopédique de domaine ("En informatique, ", "En physique, ", "En théorie de..., ")
+    c_body = re.sub(
+        r"^(?:en\s+[a-zàâäéèêëîïôöùûüÿç'’ -]{3,42}|dans\s+le\s+domaine\s+[^,]{3,40})\s*,\s*",
+        "",
+        c,
+        flags=re.I,
+    ).strip()
+    suj_base = re.sub(r"^(?:une|des|les|un|le|la)\s+|^(?:l'|l’)", "", sujet.strip(), flags=re.I).strip()
     if not suj_base:
         return _low_first(c)
+    # Match sujet + éventuelle incise étymologique "(du grec ...)" ou ", du grec ...," + copule "est / désigne..."
+    incise = r"(?:\s*\([^)]{1,140}\)|\s*,\s*[^,]{1,110},|\s*,\s*ou\s+plus\s+simplement\s+[^,]{1,40},)?"
     pat = re.compile(
-        rf"^(?:(?:un|une|des|le|la|les|l'|l’)\s*)?{re.escape(suj_base)}\s+"
-        rf"(?:est|sont|désigne|designe|correspond\s+à|représente|represente)\s+",
+        rf"^(?:(?:une|des|les|un|le|la)\s+|(?:l'|l’))?{re.escape(suj_base)}(?:\s+de\s+[A-Za-zÀ-ÿ-]+)?{incise}\s+"
+        rf"(?:est|sont|désigne|designe|correspond\s+à|représente|represente|constitue)\s+",
         re.I,
     )
-    m = pat.match(c)
-    if m:
-        return _low_first(c[m.end():].strip())
+    for cand in (c_body, c):
+        m = pat.match(cand)
+        if m:
+            return _low_first(cand[m.end():].strip())
     return _low_first(c)
 
 
@@ -515,8 +530,12 @@ def _preparer_coeur_nominal(coeur: str, morpho: MorphologieFR) -> str:
     # Éviter les vrais infinitifs (-er/-ir/-oir/-dre/-tre/-pre/-vre), mais PAS les noms en -oire/-ure/-ère/-tre (mémoire, filtre...)
     if first.endswith(("er", "ir", "oir", "dre", "pre", "vre")) and first not in ("fichier", "clavier", "boîtier", "boitier", "serveur", "moteur", "routeur", "onduleur", "capteur"):
         return c
-    if first in ("sans", "avec", "en", "à", "de", "pour", "zéro", "zero", "non", "pas", "très", "plus", "moins", "toujours", "contrairement"):
+    if first in ("sans", "avec", "en", "à", "de", "pour", "zéro", "zero", "non", "pas", "très", "plus", "moins", "toujours", "contrairement", "prête", "prêt", "pret", "prete", "capable", "actif", "active", "rapide", "fiable", "vrai", "faux"):
         return c
+    # Mots épicènes suivis d'un adjectif féminin ("partenaire locale" -> "une partenaire locale")
+    words_c = re.findall(r"[A-Za-zÀ-ÿœæ]+", c.lower())
+    if len(words_c) >= 2 and words_c[0] in ("partenaire", "guide", "membre", "élève", "spécialiste") and words_c[1].endswith(("e", "ale", "elle", "ive", "euse", "rice")):
+        return f"une {_low_first(c)}"
     return morpho.art_indef(c)
 
 
@@ -544,42 +563,87 @@ def _humaniser_lien_horizontal(lh: Any, sujet: str) -> str:
     return f"{src} {verbe} {cible}"
 
 
-def _format_affectation_lp(donnees: Dict[str, Any]) -> Tuple[str, str, List[str]]:
-    """Transforme le dict de sortie Poséidon/Hadès en valeurs lisibles + liste critique."""
+def _format_num_clean(v: Any) -> str:
+    try:
+        fv = float(v)
+        if abs(fv - round(fv)) < 1e-6:
+            return str(int(round(fv)))
+        return f"{fv:.4f}".rstrip("0").rstrip(".")
+    except Exception:
+        return str(v)
+
+
+def _format_affectation_lp(donnees: Dict[str, Any], resume: str = "") -> Tuple[str, str, List[str]]:
+    """Transforme la sortie Poséidon/Hadès en valeurs lisibles + liste critique."""
     crit: List[str] = []
     val_opt = ""
-    if "valeur_optimale" in donnees:
-        v = donnees["valeur_optimale"]
-        val_opt = str(int(v)) if isinstance(v, float) and v.is_integer() else str(v)
-        crit.append(val_opt)
-    elif "objectif" in donnees:
-        v = donnees["objectif"]
-        val_opt = str(int(v)) if isinstance(v, float) and v.is_integer() else str(v)
-        crit.append(val_opt)
+    for k in ("valeur_optimale", "objectif", "optimum", "z"):
+        if k in donnees and donnees[k] is not None:
+            val_opt = _format_num_clean(donnees[k])
+            crit.append(val_opt)
+            break
 
     sol = donnees.get("solution") or donnees.get("variables") or donnees.get("affectation")
     aff_parts: List[str] = []
     if isinstance(sol, dict):
         for k, v in sol.items():
-            vs = str(int(v)) if isinstance(v, float) and v.is_integer() else str(round(v, 4) if isinstance(v, float) else v)
+            vs = _format_num_clean(v)
             aff_parts.append(f"{k} = {vs}")
             crit.append(vs)
+
+    # Repli sur le texte `resume` (ex. "optimum max = 2200.000000 en 3 itérations | {'A': 40.0, 'B': 20.0}")
+    if not val_opt and resume:
+        m_v = re.search(r"=\s*([-+]?\d+(?:\.\d+)?)", resume)
+        if m_v:
+            val_opt = _format_num_clean(m_v.group(1))
+            crit.append(val_opt)
+    if not aff_parts and resume:
+        m_d = re.search(r"\{([^}]+)\}", resume)
+        if m_d:
+            for pair in re.findall(r"['\"]?([A-Za-z0-9_]+)['\"]?\s*:\s*([-+]?\d+(?:\.\d+)?)", m_d.group(1)):
+                vs = _format_num_clean(pair[1])
+                aff_parts.append(f"{pair[0]} = {vs}")
+                crit.append(vs)
+
     aff_str = ", ".join(aff_parts)
-    return val_opt, aff_str, crit
+    return val_opt, aff_str, list(dict.fromkeys(crit))
 
 
 def _extract_numbers_from_text(txt: str) -> List[str]:
     return re.findall(r"\b\d+(?:\.\d+)?\b", txt or "")
 
 
+_PHYS_VAR_FR = {
+    "pressure": "la pression",
+    "temperature": "la température",
+    "volume": "le volume",
+    "current": "le courant",
+    "voltage": "la tension",
+    "resistance": "la résistance",
+    "force": "la force",
+    "mass": "la masse",
+    "energy": "l'énergie",
+    "velocity": "la vitesse",
+    "speed": "la vitesse",
+    "density": "la densité",
+    "entropy": "l'entropie",
+    "power": "la puissance",
+}
+
+
+def _traduire_var_phys(v: str) -> str:
+    vl = (v or "").strip()
+    return _PHYS_VAR_FR.get(vl.lower(), vl)
+
+
 def _formuler_direction_quant(ql: Dict[str, Any]) -> Tuple[str, str]:
     """Traduit la preuve quantitative (ex. dP/dT > 0) en français clair + direction."""
     proof = str(ql.get("proof") or "")
-    eff = str(ql.get("effect_var") or "la grandeur mesurée").strip()
-    cause = str(ql.get("cause_var") or "la variable d'entrée").strip()
-    if ">" in proof or "+" in proof:
+    eff = _traduire_var_phys(str(ql.get("effect_var") or "la grandeur mesurée"))
+    cause = _traduire_var_phys(str(ql.get("cause_var") or "la variable d'entrée"))
+    if ">" in proof or "dy=+1" in proof:
         dir_txt = f"{eff} augmente quand {cause} augmente"
-    elif "<" in proof or "-" in proof:
+    elif "<" in proof or "dy=-1" in proof:
         dir_txt = f"{eff} diminue quand {cause} augmente"
     else:
         dir_txt = f"le comportement de {eff} suit {proof}"
@@ -594,9 +658,51 @@ def extraire_plan_parole(preuve: Any, morpho: MorphologieFR) -> PlanParole:
     org = preuve.organe_source or ""
     det = preuve.details or {}
 
-    # 1. ACTION_PC : contrat machine strict
+    # 1. ACTION_PC : contrat machine strict (ou refus TH117 verbalisé)
     if st == "ACTION_PC":
         return PlanParole("ACTION_PC", reg, 1, {"ACTION_JSON": preuve.action_pc_json or preuve.synthese_niveau0})
+
+    if org == "Gardien_TH117" and st == "REFUTE":
+        motif_clean = re.sub(r"^Action PC refusée par le Gardien TH117\s*:\s*", "", preuve.synthese_niveau0, flags=re.I)
+        motif_clean = re.sub(r"^TH117_REFUSE\s*:\s*", "", motif_clean, flags=re.I).strip().rstrip(".")
+        return PlanParole(
+            "REFUS_GARDIEN",
+            reg,
+            -1,
+            {"MOTIF": _low_first(motif_clean or "système arrêté par le gardien")},
+        )
+
+    # 1B. Nouveaux organes amont unifiés : KSIL OS / Bus Unifié / Cortex Bridge / Arborescence V15
+    if org.startswith(("KSIL_OS/", "Bus_Unifie/", "Cortex_Bridge/", "Arborescence_V15")):
+        _ORGANE_HUMAIN = {
+            "KSIL_OS/LOGIQUE_SAT": "le solveur SAT de KSIL",
+            "KSIL_OS/MATHS_ALGEBRE": "le solveur d'algèbre exacte",
+            "KSIL_OS/MATHS_LEAN4": "le vérificateur Lean 4",
+            "KSIL_OS/CODE_AST": "l'analyseur AST CEGIS",
+            "KSIL_OS/CODE_PILIER14": "l'index d'invariants GitHub",
+            "KSIL_OS/CAUSALITE_ECOSYSTEMIQUE": "le moteur prédictif écosystémique",
+            "KSIL_OS/LANGAGE_LIBRE_KSIL": "le graphe connecté KSIL",
+        }
+        organe_nom = _ORGANE_HUMAIN.get(org, org.split("/")[-1].replace("_", " ").lower())
+        resume = (preuve.faits_prouves[0] if preuve.faits_prouves else preuve.synthese_niveau0).strip().rstrip(".")
+        # Nettoyer les préfixes internes trop secs
+        resume = re.sub(r"^\[[^\]]+\]\s*", "", resume).strip()
+        crit = _extract_numbers_from_text(resume)[:3]
+        sec_alerts: List[Tuple[str, Dict[str, str]]] = []
+        if preuve.alertes_lucifer:
+            sec_alerts.append(("CLAUSE_LUCIFER", {"SIGNAL": _low_first(preuve.alertes_lucifer[0])}))
+        if org == "KSIL_OS/CAUSALITE_ECOSYSTEMIQUE":
+            acte_m = "PREVISION_ECOSYSTEMIQUE"
+        else:
+            acte_m = "REFUTE_FORMEL" if st == "REFUTE" else "PROUVE_FORMEL"
+        return PlanParole(
+            acte_m,
+            reg,
+            sig if sig != 0 else 1,
+            {"ORGANE": organe_nom, "RESUME": _low_first(resume)},
+            clauses_secondaires=sec_alerts,
+            valeurs_critiques=crit,
+        )
 
     # 2. AMBIGU (collisions LMH sa/ça, ces/c'est...)
     if st == "AMBIGU":
@@ -618,23 +724,23 @@ def extraire_plan_parole(preuve: Any, morpho: MorphologieFR) -> PlanParole:
 
     # 4. Solveurs Formels V17 (Poséidon / Hadès / SymPy)
     if org.startswith("Logomate_V17/"):
-        organe_nom = org.split("/", 1)[1].replace("_", " ")
+        _V17_NOMS = {
+            "Poseidon_Simplex": "le solveur Poséidon",
+            "Hades_CDCL_T": "le solveur Hadès",
+            "SymPy_Exact": "le calcul symbolique exact",
+        }
+        raw_org = org.split("/", 1)[1]
+        organe_nom = _V17_NOMS.get(raw_org, raw_org.replace("_", " "))
         donnees = det.get("donnees") or {}
-        val_opt, aff_str, crit = _format_affectation_lp(donnees)
         resume = (preuve.faits_prouves[0] if preuve.faits_prouves else preuve.synthese_niveau0).strip().rstrip(".")
-        if not val_opt:
-            m_val = re.search(r"=\s*([-+]?\d+(?:\.\d+)?)", resume)
-            if m_val:
-                val_opt = m_val.group(1)
-                crit.append(val_opt)
-        if not aff_str:
-            m_aff = re.search(r"(?:en|pour|avec)\s+([A-Za-z]\s*=\s*[^.;]+)", resume)
-            if m_aff:
-                aff_str = m_aff.group(1).strip()
+        val_opt, aff_str, crit = _format_affectation_lp(donnees, resume=resume)
+        # Nettoyer les zéros superflus et dicts Python bruts dans RESUME
+        resume_clean = re.sub(r"(\d+)\.000000\b", r"\1", resume)
+        resume_clean = re.sub(r"\|\s*\{[^}]+\}", f"avec {aff_str}" if aff_str else "", resume_clean).strip()
         if not crit:
-            crit = _extract_numbers_from_text(resume)[:3]
+            crit = _extract_numbers_from_text(resume_clean)[:3]
 
-        slots = {"ORGANE": organe_nom, "RESUME": _low_first(resume)}
+        slots = {"ORGANE": organe_nom, "RESUME": _low_first(resume_clean)}
         if val_opt:
             slots["VALEUR"] = val_opt
         if aff_str:
@@ -706,15 +812,18 @@ def extraire_plan_parole(preuve: Any, morpho: MorphologieFR) -> PlanParole:
             dims_raw = _nettoyer_clause_cddi(f0.vertical.dimensions, max_items=2)
             dets_raw = _nettoyer_clause_cddi(f0.vertical.determinants, max_items=2)
             inds_raw = _nettoyer_clause_cddi(f0.vertical.indicateurs, max_items=2)
-            coeur_clean = _strip_redundant_subject(dims_raw or dets_raw or inds_raw, suj)
-            coeur_clean = _preparer_coeur_nominal(coeur_clean, morpho)
+            coeur_raw = _strip_redundant_subject(dims_raw or dets_raw or inds_raw, suj)
             slots = {
                 "SUJET": suj,
                 "SUJET_DEF": morpho.art_def(suj),
                 "PRONOM": morpho.pronom_sujet(suj),
                 "ECHELLE": _ECHELLE_LABELS.get(f0.echelle, f0.echelle.lower()),
-                "COEUR": coeur_clean,
             }
+            if _est_proposition_principale(coeur_raw):
+                slots["PHRASE_DEF"] = _cap_first(coeur_raw)
+            else:
+                slots["COEUR"] = _preparer_coeur_nominal(coeur_raw, morpho)
+            coeur_clean = slots.get("COEUR") or slots.get("PHRASE_DEF", "")
             sec = []
             if dets_raw and _toks_chevauchement(dets_raw, coeur_clean) < 0.55:
                 if _est_proposition_principale(dets_raw):
@@ -746,14 +855,18 @@ def extraire_plan_parole(preuve: Any, morpho: MorphologieFR) -> PlanParole:
         dims_m = re.search(r"dimensions=([^;]+)", corps_n)
         dets_m = re.search(r"déterminants=([^;]+)", corps_n)
         coeur_n = (dims_m.group(1).strip() if dims_m else corps_n).rstrip(".")
-        coeur_n = _preparer_coeur_nominal(_strip_redundant_subject(coeur_n, sujet_n), morpho)
+        coeur_raw_n = _strip_redundant_subject(coeur_n, sujet_n)
         slots = {
             "SUJET": sujet_n,
             "SUJET_DEF": morpho.art_def(sujet_n),
             "PRONOM": morpho.pronom_sujet(sujet_n),
             "ECHELLE": _ECHELLE_LABELS.get(ech_n, ech_n.lower()),
-            "COEUR": coeur_n,
         }
+        if _est_proposition_principale(coeur_raw_n):
+            slots["PHRASE_DEF"] = _cap_first(coeur_raw_n)
+        else:
+            slots["COEUR"] = _preparer_coeur_nominal(coeur_raw_n, morpho)
+        coeur_n = slots.get("COEUR") or slots.get("PHRASE_DEF", "")
         if dets_m:
             det_s = dets_m.group(1).strip().rstrip(".")
             if _toks_chevauchement(det_s, coeur_n) < 0.55:
@@ -823,9 +936,12 @@ def extraire_plan_parole(preuve: Any, morpho: MorphologieFR) -> PlanParole:
             slots = {"CHAINE": _low_first(ch_txt), "NIVEAU_CONF": niveau_conf}
             return PlanParole("CHAINE_CAUSALE_C99", reg, 1, slots, clauses_secondaires=sec)
 
-    # 8. ABSTENTION souveraine (zéro invention)
+    # 8. ABSTENTION souveraine (zéro invention — avec signalement Lucifer/F9 si détecté!)
     sujet_abst = _clean_sujet_question(preuve.requete_cherche or preuve.question_normalisee or preuve.question_brute)
-    return PlanParole("ABSTENTION", reg, 0, {"SUJET": sujet_abst})
+    sec_abst: List[Tuple[str, Dict[str, str]]] = []
+    if preuve.alertes_lucifer:
+        sec_abst.append(("CLAUSE_LUCIFER", {"SIGNAL": _low_first(preuve.alertes_lucifer[0])}))
+    return PlanParole("ABSTENTION", reg, 0, {"SUJET": sujet_abst}, clauses_secondaires=sec_abst)
 
 
 # ==============================================================================
@@ -1236,7 +1352,7 @@ class BoucheVivanteMmap:
                 pen += 1.5
         if re.search(r"\b(de le|de les|à le|à les|que il|que elle|de un|de une)\b", texte, re.I):
             pen += 2.0
-        if "dimensions=" in texte or "déterminants=" in texte or "--[" in texte:
+        if "dimensions=" in texte or "déterminants=" in texte or "--[" in texte or "{'" in texte:
             pen += 5.0
 
         # Longueur harmonieuse (idéal : 12 à 55 mots)
