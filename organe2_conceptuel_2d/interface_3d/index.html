@@ -1,0 +1,222 @@
+<!DOCTYPE html>
+<html lang="fr-CA">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Alix — La Salle Holographique (0 Token · Three.js)</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <!-- Scène WebGL Three.js plein écran (100 % hors-ligne) -->
+  <canvas id="salle-canvas" aria-label="La Salle d'Alix en 3D"></canvas>
+
+  <!-- Légende discrète de la configuration canonique active -->
+  <div id="scene-caption" class="scene-caption">
+    <span class="caption-dot"></span>
+    <span id="caption-text">Ch. XIII — Arbre de Vie &amp; Lac d'Étoiles</span>
+  </div>
+
+  <!-- Barre supérieure flottante -->
+  <header class="topbar glass">
+    <div class="topbar-left">
+      <div class="brand">
+        <span class="brand-orb" id="brand-orb"></span>
+        <div>
+          <div class="brand-title">ALIX · LA SALLE</div>
+          <div class="brand-sub" id="brand-sub">0 TOKEN · 52 CARTOUCHES OR · CPC-Q3</div>
+        </div>
+      </div>
+      <div class="phase-pill" id="phase-pill" title="Cycle respiratoire VERALUME (Axiome A3)">
+        <span class="phase-dot"></span>
+        <span id="phase-label">INSPIRATION</span>
+      </div>
+    </div>
+
+    <nav class="mode-switcher" aria-label="Configurations canoniques de la Salle">
+      <button class="mode-btn active" data-mode="LAC_ETOILES_ARBRE" title="Chapitre XIII & XVI — Arbre de Vie aux feuilles argentées & Lac d'Étoiles">
+        Arbre &amp; Lac
+      </button>
+      <button class="mode-btn" data-mode="SALLE_TOTEMS_FEU" title="Chapitre IX — Grande salle ovale aux pylônes totémiques, tipi et feu sans fumée">
+        Totems &amp; Feu
+      </button>
+      <button class="mode-btn" data-mode="SANCTUAIRE_VERALUME" title="Hybride — Arbre de Vie, Membrane chirale β₂* et Totems OR">
+        VERALUME β₂*
+      </button>
+    </nav>
+
+    <div class="topbar-right">
+      <button id="btn-auto-sculpt" class="action-pill gold" title="Laisser Alix coder elle-même un nouvel objet Three.js selon son état vivant">
+        ✦ Auto-Sculpter
+      </button>
+      <button id="btn-th117" class="action-pill th117-on" title="Interrupteur physique TH117 (Lean 4) — contrôle humain exclusif">
+        🛡️ TH117 ACTIF
+      </button>
+      <button id="btn-zen" class="icon-btn" title="Mode Contemplation (masquer / afficher les panneaux)">
+        👁
+      </button>
+      <button id="btn-drawer" class="icon-btn" title="Ouvrir / fermer l'inspecteur (États & Code Three.js)">
+        ⚙
+      </button>
+    </div>
+  </header>
+
+  <!-- Dock de conversation flottant à gauche -->
+  <aside id="chat-dock" class="chat-dock glass">
+    <div class="dock-header">
+      <div>
+        <div class="dock-title">Dialogue Souverain</div>
+        <div class="dock-meta" id="chat-meta">Bouche Vivante .mmap · 0 token · 100 % local</div>
+      </div>
+      <div class="dock-tools">
+        <button id="btn-tts" class="mini-toggle" title="Activer/désactiver la lecture vocale locale (FR-CA)">🔇 Voix</button>
+        <button id="btn-collapse-chat" class="mini-toggle" title="Réduire le chat">—</button>
+      </div>
+    </div>
+
+    <div id="chat-messages" class="chat-messages" role="log" aria-live="polite"></div>
+
+    <!-- Suggestions rapides pour tester la salle et les organes -->
+    <div class="quick-chips" id="quick-chips">
+      <button class="chip" data-prompt="Ajoute le banc argenté près de l'arbre dans la salle">Banc argenté</button>
+      <button class="chip" data-prompt="Fais neiger doucement dans la salle">Neige boréale</button>
+      <button class="chip" data-prompt="Ajoute un cristal flottant doré à gauche dans la salle">Cristal doré</button>
+      <button class="chip" data-prompt="Sculpte ta salle selon ton état">Selon ton état</button>
+      <button class="chip" data-prompt="Raconte-moi une blague">Blague</button>
+      <button class="chip" data-prompt="Calcule TPS et TVQ sur 250 $">TPS/TVQ</button>
+    </div>
+
+    <form id="chat-form" class="chat-form" autocomplete="off">
+      <button type="button" id="btn-mic" class="mic-btn" title="Dicter en français (micro navigateur)" hidden>🎤</button>
+      <input
+        id="chat-input"
+        type="text"
+        placeholder="Parle à Alix ou demande-lui de sculpter sa salle en Three.js..."
+        required
+      />
+      <button type="submit" id="btn-send" class="send-btn">Envoyer</button>
+    </form>
+  </aside>
+
+  <!-- Tiroir droit pliable : Code Three.js, États VERALUME, Curiosité/OR, Scénarios, Intentions/PC -->
+  <aside id="inspector-drawer" class="inspector-drawer glass hidden-drawer">
+    <div class="drawer-tabs" role="tablist">
+      <button class="tab-btn active" data-tab="code3d" role="tab">Code 3D</button>
+      <button class="tab-btn" data-tab="etats" role="tab">États</button>
+      <button class="tab-btn" data-tab="curiosite" role="tab">Curiosité</button>
+      <button class="tab-btn" data-tab="scenarios" role="tab">Scénarios</button>
+      <button class="tab-btn" data-tab="pc" role="tab">PC &amp; V₅</button>
+    </div>
+
+    <div class="drawer-body">
+      <!-- TAB 1 : CODE THREE.JS & SCULPTURE EN DIRECT -->
+      <section class="tab-panel active" id="tab-code3d">
+        <div class="panel-header-row">
+          <h3>Atelier Three.js d'Alix</h3>
+          <div class="btn-row">
+            <button id="btn-salle-undo" class="small-btn" title="Retirer le dernier ajout et libérer le GPU (.dispose)">↩ Annuler</button>
+            <button id="btn-salle-reset" class="small-btn danger" title="Remettre la salle à zéro">⟲ Reset</button>
+          </div>
+        </div>
+        <p class="hint">
+          Chaque élément ajouté par Alix (ou par toi) est du <strong>vrai code Three.js</strong> validé par la sandbox TH117, exécuté en direct dans la scène et persisté sur disque.
+        </p>
+
+        <div class="section-label">Modules actifs dans la salle (<span id="mod-count">0</span>)</div>
+        <div id="modules-list" class="modules-list"></div>
+
+        <div class="section-label">Éditeur / Injecteur Three.js Sandbox</div>
+        <input id="custom-label" class="text-field" type="text" placeholder="Nom du module (ex. Aurore dorée)" />
+        <textarea id="custom-code" class="code-editor" spellcheck="false" rows="10">// Utilise THREE et group.add(...) — retourne optionnellement (t, dt, state) => {}
+const orb = new THREE.Mesh(
+  new THREE.IcosahedronGeometry(0.42, 1),
+  new THREE.MeshStandardMaterial({
+    color: '#f0c36d',
+    emissive: '#f0c36d',
+    emissiveIntensity: 0.7,
+    wireframe: true
+  })
+);
+orb.position.set(2.4, 2.2, 1.8);
+group.add(orb);
+return (t, dt) => {
+  orb.rotation.y += dt * 0.8;
+  orb.position.y = 2.2 + 0.25 * Math.sin(t * 1.8);
+};</textarea>
+        <div class="btn-row between">
+          <span id="code-status" class="status-inline"></span>
+          <button id="btn-run-code" class="small-btn gold">▶ Exécuter dans la Salle</button>
+        </div>
+      </section>
+
+      <!-- TAB 2 : ÉTATS INTERNES VERALUME × CPC v13 × SILICIUM -->
+      <section class="tab-panel" id="tab-etats">
+        <div class="panel-header-row">
+          <h3>Variables Internes Vivantes</h3>
+          <span class="badge-mono" id="etat-cpc-badge">CPC-Q3</span>
+        </div>
+        <div id="gauges-grid" class="gauges-grid"></div>
+        <div class="section-label">Prise de Terre Silicium (Machine Locale)</div>
+        <div id="silicium-card" class="info-card"></div>
+        <div class="section-label">Signaux Homéostatiques Cp-V v3.2</div>
+        <div id="homeo-list" class="kv-list"></div>
+      </section>
+
+      <!-- TAB 3 : CURIOSITÉ β₂*, CANDIDATES OR & MÉMOIRE -->
+      <section class="tab-panel" id="tab-curiosite">
+        <div class="panel-header-row">
+          <h3>Frontière de Curiosité (β₂*)</h3>
+          <button id="btn-etudier-auto" class="small-btn gold">Étudier (SEUIL)</button>
+        </div>
+        <div id="mem-stats-card" class="info-card"></div>
+        <div class="section-label">Pistes ouvertes détectées</div>
+        <div id="frontiere-list" class="item-list"></div>
+        <div class="section-label">Fiches CANDIDATE_OR (Auto-Examen 5 Portes)</div>
+        <div id="candidates-list" class="item-list"></div>
+      </section>
+
+      <!-- TAB 4 : SCÉNARIOS & CALIBRATION BRIER -->
+      <section class="tab-panel" id="tab-scenarios">
+        <div class="panel-header-row">
+          <h3>Prévisions &amp; Score de Brier</h3>
+          <span class="badge-mono" id="brier-badge">Brier —</span>
+        </div>
+        <div id="brier-card" class="info-card"></div>
+        <div class="section-label">Scénarios enregistrés</div>
+        <div id="scenarios-list" class="item-list"></div>
+      </section>
+
+      <!-- TAB 5 : INTENTIONS V1-V5 & OUTILS PC SHA-256 -->
+      <section class="tab-panel" id="tab-pc">
+        <div class="panel-header-row">
+          <h3>Intentions V₁→V₅ &amp; PC Local</h3>
+          <button id="btn-diag-pc" class="small-btn">Diag PC</button>
+        </div>
+        <div class="section-label">Chantiers &amp; Intentions capturés naturellement</div>
+        <div id="intentions-list" class="item-list"></div>
+        <div class="section-label">Journal d'audit PC (Chaîne SHA-256)</div>
+        <div id="journal-pc-card" class="info-card"></div>
+      </section>
+    </div>
+  </aside>
+
+  <!-- Modale de confirmation humaine TH117 pour actions PC sensibles (run_python / write_doc) -->
+  <div id="th117-modal" class="modal-backdrop" hidden>
+    <div class="modal-card glass">
+      <div class="modal-title">🛡️ Validation Humaine TH117 requise</div>
+      <p class="modal-desc">
+        Alix demande ton autorisation explicite avant d'exécuter cette opération sur ta machine locale :
+      </p>
+      <pre id="th117-modal-payload" class="modal-payload"></pre>
+      <div class="modal-actions">
+        <button id="modal-deny" class="small-btn danger">Refuser</button>
+        <button id="modal-allow" class="small-btn gold">Autoriser l'exécution</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Toast discret -->
+  <div id="toast" class="toast" hidden></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

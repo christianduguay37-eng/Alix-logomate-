@@ -62,6 +62,7 @@ from moteur_raisonnement_2d import (
     detecter_action_outil_pc,
 )
 from moteur_scenarios_0token import MemoireScenariosMmap, executer_moteur_scenarios
+from sculpteur_salle_3d import SculpteurSalle3D
 
 
 def _find_organe_dir(rel_name: str) -> Optional[Path]:
@@ -193,6 +194,7 @@ class AlixLogomatePipeline:
         memoire_scenarios: Optional[MemoireScenariosMmap] = None,
         meta_apprenant: Optional[MetaApprenant0Token] = None,
         etat_interne: Optional[EtatInterneVeralume] = None,
+        sculpteur_salle: Optional[SculpteurSalle3D] = None,
         executeur_pc: Optional[ExecuteurOutilsPC] = None,
         source_cherche: Optional[Callable[[str], Optional[str]]] = None,
         enable_web: bool = False,
@@ -215,6 +217,7 @@ class AlixLogomatePipeline:
         self.memoire_scenarios = memoire_scenarios
         self.meta_apprenant = meta_apprenant
         self.etat_interne = etat_interne
+        self.sculpteur_salle = sculpteur_salle
         self.enable_competences_op = enable_competences_op
         self.enable_scenarios = enable_scenarios
 
@@ -487,6 +490,7 @@ class AlixLogomatePipeline:
             "moteur_scenarios_brier_0token": bool(self.enable_scenarios),
             "meta_apprenant_0token": self.meta_apprenant is not None,
             "etat_interne_veralume_cpc_v13": self.etat_interne is not None,
+            "sculpteur_salle_3d_threejs": self.sculpteur_salle is not None,
             "memoire_procedurale_playbooks_mmap": self.memoire_procedurale is not None and self.memoire_procedurale.stats()["total_procedures"] > 0,
             "c_core_10_cartouches_dll": self._c_bridge is not None,
             "arborescence_v15_lazy": self._arbo_available,
@@ -697,6 +701,30 @@ class AlixLogomatePipeline:
                         "operationnel_verbatim": True,
                         "humour_theme": res_hum["theme"],
                         "humour_hid": res_hum["hid"],
+                    },
+                )
+
+        # 1H. Sculpteur 3D Three.js de la Salle d'Alix (0 token · Code Three.js réel validé par sandbox TH117)
+        if self.sculpteur_salle is not None:
+            res_s = self.sculpteur_salle.sculpter_depuis_demande(
+                raw_q,
+                etat_interne=(self.etat_interne.etat if self.etat_interne is not None else None),
+            )
+            if res_s is not None:
+                return PreuveAmont(
+                    question_brute=raw_q,
+                    question_normalisee=q_norm,
+                    registre_qc=registre,
+                    organe_source="Sculpteur_Salle_3D/THREEJS",
+                    statut="PROUVE",
+                    signe_logique=1,
+                    synthese_niveau0=res_s["resume"],
+                    faits_prouves=[res_s["resume"]],
+                    alertes_lucifer=alertes_in,
+                    elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                    details={
+                        "operationnel_verbatim": True,
+                        "salle_update": res_s,
                     },
                 )
 
@@ -1252,4 +1280,5 @@ class AlixLogomatePipeline:
             "piste_curiosite": (pulse_etat.get("piste_curiosite") if pulse_etat is not None else None),
             "recadrage_critique": (pulse_etat.get("recadrage_critique") if pulse_etat is not None else None),
             "nouvelle_intention": (pulse_etat.get("nouvelle_intention") if pulse_etat is not None else None),
+            "salle_update": (preuve.details.get("salle_update") if isinstance(preuve.details, dict) else None),
         }

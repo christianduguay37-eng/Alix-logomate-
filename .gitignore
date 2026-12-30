@@ -30,6 +30,7 @@ _test_substrat_tmp/
 substrat_vivant/
 Resultats_*/
 journal_outils_pc.jsonl
+memoire_salle_3d/
 
 # OS / IDE
 .DS_Store

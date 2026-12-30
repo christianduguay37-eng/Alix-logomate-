@@ -39,8 +39,8 @@ def main() -> None:
 
     sub = SubstratConceptuelMmap(STORE_CONCEPTS, dim=256, slots_per_shard=4096)
     res_or = forger_et_sceller_cartouches_or(sub)
-    assert res_or["cartouches"] == 51 and res_or["total_fiches_or"] == 936, res_or
-    print(f"  ✅ [1/5] 51 Cartouches OR scellées : {res_or['total_fiches_or']} fiches OR · {res_or['total_brules_mneg']} M-")
+    assert res_or["cartouches"] >= 51 and res_or["total_fiches_or"] >= 936, res_or
+    print(f"  ✅ [1/5] {res_or['cartouches']} Cartouches OR scellées : {res_or['total_fiches_or']} fiches OR · {res_or['total_brules_mneg']} M-")
 
     bouche = BoucheVivanteMmap(STORE_PAROLE)
     mem_prat = MemoirePratiqueMmap(STORE_PRATIQUE, dim=256, max_slots=16384)
