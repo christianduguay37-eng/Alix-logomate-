@@ -27,6 +27,7 @@ import urllib.request
 from typing import Callable
 
 from alix_2d_schema import FicheConcept2D, parse_alix_2d_text
+from distillateur_amont_0llm import distiller_en_alix_2d_0llm
 from mmap_conceptuel_2d import SubstratConceptuelMmap
 from moteur_raisonnement_2d import ChaineRaisonnement2D, MoteurRaisonnement2D
 
@@ -173,9 +174,28 @@ class AlixBoucleInfinie:
         provenance: str = "CHERCHE_WEB",
         validations_reelles: int = 0,
     ) -> dict:
-        """Exécute Sens C (Distillation) -> Validation stricte -> Gravure 1-coup `.mmap`."""
-        raw_2d = self.langage.distiller_en_alix_2d(extrait_brut, sujet=sujet, echelle_hint=echelle_hint)
-        fiche, errs = parse_alix_2d_text(raw_2d, provenance=provenance)
+        """Exécute la distillation 100 % EN AMONT (0 LLM, 0 bouche) -> Validation stricte -> Gravure 1-coup `.mmap`.
+
+        Note : Seul `LangageBancDeterministe` avec un `oracle_distillation` explicite (tests unitaires)
+        peut injecter une fiche de banc ; aucun modèle de bouche (RWKV-7 / LLM) n'est jamais appelé en amont.
+        """
+        raw_2d: str
+        fiche: FicheConcept2D | None
+        errs: list[str]
+        if (
+            isinstance(self.langage, LangageBancDeterministe)
+            and self.langage.oracle_distillation
+            and (extrait_brut in self.langage.oracle_distillation or sujet in self.langage.oracle_distillation)
+        ):
+            raw_2d = self.langage.distiller_en_alix_2d(extrait_brut, sujet=sujet, echelle_hint=echelle_hint)
+            fiche, errs = parse_alix_2d_text(raw_2d, provenance=provenance)
+        else:
+            fiche, raw_2d, errs = distiller_en_alix_2d_0llm(
+                extrait_brut,
+                sujet=sujet,
+                echelle_hint=echelle_hint,
+                provenance=provenance,
+            )
         if fiche is None:
             return {"status": "DISTILLATION_INVALIDE", "errors": errs, "raw_2d": raw_2d}
         fiche.validations_reelles = validations_reelles
