@@ -48,6 +48,13 @@ from alix_2d_schema import AxeVerticalCDDI, FicheConcept2D, LienHorizontal, norm
 from cycle_circadien_sommeil_0token import CycleSommeilLogomate
 from distillateur_amont_0llm import distiller_en_alix_2d_0llm
 from mmap_conceptuel_2d import SubstratConceptuelMmap
+from sources_moisson_ouvertes import (
+    CONNECTEURS_OUVERTS,
+    DESCRIPTION_SOURCES,
+    NOUVELLES_SOURCES,
+)
+
+SOURCES_DISPONIBLES: Tuple[str, ...] = ("wikipedia_fr", "github") + NOUVELLES_SOURCES
 
 UA = "AlixLogomate/2.0 (https://github.com/christianduguay37-eng/Alix-logomate-; sovereign local knowledge harvester)"
 
@@ -428,16 +435,109 @@ class MoissonneurWebGitHub:
             "elapsed_s": round(time.perf_counter() - t0, 2),
         }
 
+    def moissonner_source_ouverte(
+        self,
+        source: str,
+        cible: int = 40,
+        verbose: bool = True,
+    ) -> Dict[str, Any]:
+        """Exécute un connecteur ouvert nommé (`arxiv`, `grokipedia`, `hal_fr`, `europepmc`, etc.)."""
+        key = source.strip().lower()
+        fn = CONNECTEURS_OUVERTS.get(key)
+        if fn is None:
+            raise ValueError(f"Source ouverte inconnue : {source!r} (disponibles : {', '.join(NOUVELLES_SOURCES)})")
+        rep = fn(self.sub, self.cursor, cible=cible, verbose=verbose)
+        self._save_cursor()
+        return rep
+
+    def moissonner_sources_diversifiees(
+        self,
+        sources: Sequence[str] = NOUVELLES_SOURCES,
+        par_source: int = 40,
+        verbose: bool = True,
+    ) -> Dict[str, Dict[str, Any]]:
+        """Moissonne une sélection de sources ouvertes diversifiées en sauvegardant le curseur après chaque source."""
+        rapports: Dict[str, Dict[str, Any]] = {}
+        for src in sources:
+            key = src.strip().lower()
+            if key not in CONNECTEURS_OUVERTS:
+                continue
+            try:
+                rapports[key] = self.moissonner_source_ouverte(key, cible=par_source, verbose=verbose)
+            except Exception as e:
+                if verbose:
+                    print(f"  [{key}] erreur réseau/parsing non bloquante : {type(e).__name__}: {str(e)[:100]}")
+                rapports[key] = {
+                    "source": key,
+                    "graves": 0,
+                    "proteges_or": 0,
+                    "ignores": 0,
+                    "exemples": [],
+                    "elapsed_s": 0.0,
+                    "erreur": f"{type(e).__name__}: {e}",
+                }
+        return rapports
+
+
+def _parser_liste_sources(raw: str) -> List[str]:
+    val = (raw or "all").strip().lower()
+    if val in ("all", "toutes", "*"):
+        return list(SOURCES_DISPONIBLES)
+    if val in ("ouvertes", "nouvelles", "divers"):
+        return list(NOUVELLES_SOURCES)
+    out: List[str] = []
+    aliases = {
+        "wiki": "wikipedia_fr",
+        "wikipedia": "wikipedia_fr",
+        "gh": "github",
+        "hal": "hal_fr",
+        "epmc": "europepmc",
+        "wikiversity": "wikiversity_fr",
+        "wikiversite": "wikiversity_fr",
+        "wikibooks": "wikibooks_fr",
+        "wikilivres": "wikibooks_fr",
+        "sep": "sep_plato",
+        "plato": "sep_plato",
+        "mdn": "mdn_fr",
+        "grok": "grokipedia",
+    }
+    for tok in val.split(","):
+        k = aliases.get(tok.strip(), tok.strip())
+        if k in SOURCES_DISPONIBLES and k not in out:
+            out.append(k)
+    return out
+
 
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Moissonneur Autonome Web (Wikipédia FR Vital) + GitHub 0-Token pour Alix")
+    ap = argparse.ArgumentParser(
+        description="Moissonneur Autonome Multi-Sources 0-Token pour Alix (11 sources ouvertes : Wiki, GitHub, arXiv, Grokipedia, HAL FR, Europe PMC, Wikiversité, Wikibooks, SEP, MDN, OpenAlex)"
+    )
     ap.add_argument("--store", type=str, default=str(_HERE / "memoire"))
-    ap.add_argument("--cible", type=int, default=1500, help="Nombre cible d'articles Wikipédia FR à moissonner sur cette session")
-    ap.add_argument("--github", type=int, default=80, help="Nombre cible de grands dépôts GitHub open-source à distiller")
-    ap.add_argument("--niveau5", action="store_true", help="Étendre automatiquement vers les ~50 000 articles Vitaux Niveau 5")
+    ap.add_argument(
+        "--sources",
+        type=str,
+        default="all",
+        help="Sources à moissonner : `all`, `ouvertes`, ou liste CSV (ex. `arxiv,grokipedia,hal_fr,europepmc,sep_plato`)",
+    )
+    ap.add_argument("--lister-sources", action="store_true", help="Affiche les 11 sources ouvertes supportées et quitte")
+    ap.add_argument("--cible", type=int, default=1200, help="Nombre cible d'articles Wikipédia FR par vague")
+    ap.add_argument("--github", type=int, default=60, help="Nombre cible de grands dépôts GitHub open-source par vague")
+    ap.add_argument("--par-source", type=int, default=40, help="Nombre cible de fiches 2D par vague pour chaque source ouverte (arXiv, Grokipedia, HAL, Europe PMC, etc.)")
+    ap.add_argument("--niveau5", action="store_true", help="Étendre Wikipédia FR vers les ~50 000 articles Vitaux Niveau 5")
     ap.add_argument("--infini", action="store_true", help="Tourne par vagues successives jusqu'à Ctrl+C (reprise auto)")
     ap.add_argument("--no-sommeil", action="store_true", help="Désactive le cycle de sommeil circadien automatique après chaque vague")
     args = ap.parse_args()
+
+    if args.lister_sources:
+        print("Sources ouvertes 0-token disponibles (11) :")
+        for k in SOURCES_DISPONIBLES:
+            print(f"  - {k:15s} : {DESCRIPTION_SOURCES.get(k, '')}")
+        return 0
+
+    selected = _parser_liste_sources(args.sources)
+    if not selected:
+        print("Aucune source valide sélectionnée. Utilise `--lister-sources` pour voir les options.")
+        return 1
 
     sub = SubstratConceptuelMmap(pathlib.Path(args.store), dim=256, slots_per_shard=4096)
     moiss = MoissonneurWebGitHub(sub)
@@ -450,25 +550,50 @@ def main() -> int:
             st_av = sub.stats()
             print("=" * 98)
             print(
-                f"🌍 MOISSONNEUR WEB + GITHUB 0-TOKEN (Vague {vague}) | "
+                f"🌍 MOISSONNEUR MULTI-SOURCES 0-TOKEN (Vague {vague} · {len(selected)} sources) | "
                 f"Mémoire avant : {st_av['total_fiches_mpos']:,} fiches ({st_av['mmap_pos_shards']} shards) | "
                 f"OR={st_av['par_tier'].get('OR', 0)}"
             )
+            print(f"   Sources actives : {', '.join(selected)}")
             print("=" * 98)
 
-            r_gh = moiss.moissonner_github(cible_repos=args.github, verbose=True)
-            r_wp = moiss.moissonner_wikipedia_fr(
-                cible_articles=args.cible,
-                inclure_niveau_5=(args.niveau5 or args.infini),
-                verbose=True,
-            )
+            total_vague = 0
+            total_or_prot = 0
+            bilan_parts: List[str] = []
+
+            if "github" in selected and args.github > 0:
+                r_gh = moiss.moissonner_github(cible_repos=args.github, verbose=True)
+                total_vague += r_gh["graves"]
+                total_or_prot += r_gh["proteges_or"]
+                bilan_parts.append(f"GitHub=+{r_gh['graves']}")
+
+            ouvertes_sel = [s for s in selected if s in CONNECTEURS_OUVERTS]
+            if ouvertes_sel and args.par_source > 0:
+                reps_ouv = moiss.moissonner_sources_diversifiees(
+                    sources=ouvertes_sel,
+                    par_source=args.par_source,
+                    verbose=True,
+                )
+                for s_name, rep in reps_ouv.items():
+                    total_vague += int(rep.get("graves", 0))
+                    total_or_prot += int(rep.get("proteges_or", 0))
+                    bilan_parts.append(f"{s_name}=+{rep.get('graves', 0)}")
+
+            if "wikipedia_fr" in selected and args.cible > 0:
+                r_wp = moiss.moissonner_wikipedia_fr(
+                    cible_articles=args.cible,
+                    inclure_niveau_5=(args.niveau5 or args.infini),
+                    verbose=True,
+                )
+                total_vague += r_wp["graves"]
+                total_or_prot += r_wp["proteges_or"]
+                bilan_parts.append(f"WikiFR=+{r_wp['graves']}")
 
             st_ap = sub.stats()
             print("-" * 98)
             print(
-                f"✅ Bilan Vague {vague} : +{r_wp['graves']} Wikipédia FR ({r_wp['elapsed_s']}s) | "
-                f"+{r_gh['graves']} GitHub ({r_gh['elapsed_s']}s) | "
-                f"OR protégées intactes={r_wp['proteges_or'] + r_gh['proteges_or']}"
+                f"✅ Bilan Vague {vague} (+{total_vague} fiches 2D · OR protégées intactes={total_or_prot}) : "
+                + " | ".join(bilan_parts)
             )
             print(
                 f"📦 Substrat .mmap vivant : {st_ap['total_fiches_mpos']:,} fiches totales "
@@ -477,7 +602,7 @@ def main() -> int:
             )
             print("=" * 98)
 
-            if not args.no_sommeil and (r_wp["graves"] > 0 or r_gh["graves"] > 0):
+            if not args.no_sommeil and total_vague > 0:
                 rep_som = sommeil.executer_cycle_sommeil(simulation=False)
                 print(
                     f"🌙 Sommeil circadien auto ({rep_som['statut']} · {rep_som['elapsed_ms']} ms) : "
@@ -486,7 +611,7 @@ def main() -> int:
                     f"OR intact={rep_som['or_intact']}"
                 )
 
-            if not args.infini or (r_wp["graves"] == 0 and r_gh["graves"] == 0):
+            if not args.infini or total_vague == 0:
                 break
     except KeyboardInterrupt:
         print("\n🌙 Moisson interrompue proprement — curseur et shards `.mmap` sauvegardés.")
