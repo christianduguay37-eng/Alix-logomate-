@@ -94,10 +94,10 @@ def _extrait_pertinent(extrait: str, sujet: str) -> bool:
     """Un extrait n'est gravé que s'il ancre TOUTE entité codée (ex. Zorblax-999) ET partage un terme significatif."""
     ext_n = norm_ascii(extrait)
     suj_n = norm_ascii(sujet)
-    # Garde anti-hallucination : toute entité codée (lettres + chiffres, ex. zorblax-999, krazul-77) DOIT figurer dans l'extrait !
-    coded_entities = re.findall(r"\b[a-z]{3,}[-_]?\d+\b", suj_n)
-    for ent in coded_entities:
-        if ent not in ext_n:
+    # Garde anti-hallucination : toute entité codée (ex. Zorblax-999, Krazul-77) DOIT avoir son radical présent dans l'extrait !
+    for m_ent in re.finditer(r"\b([a-z]{3,})[-_\s]?\d+\b", suj_n):
+        radical = m_ent.group(1)
+        if radical not in ext_n:
             return False
     ts, te = _toks(sujet), _toks(extrait)
     if not ts:
