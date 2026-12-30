@@ -59,6 +59,7 @@ from memoire_procedurale_mmap import MemoireProceduraleMmap
 from meta_apprenant_0token import MetaApprenant0Token
 from mmap_conceptuel_2d import SubstratConceptuelMmap
 from moteur_agentif_th117 import MoteurAgentifTH117
+from moteur_analyse_discours_0token import AnalyseurDiscours0Token
 from moteur_exploration_innovation_0token import (
     ExplorateurInconnu0Token,
     MoteurInnovation6Paliers0Token,
@@ -289,6 +290,7 @@ class AlixLogomatePipeline:
         self.atelier_poesie = AtelierPoesie0Token()
         self.explorateur_inconnu = ExplorateurInconnu0Token()
         self.moteur_innovation_6p = MoteurInnovation6Paliers0Token()
+        self.analyseur_discours = AnalyseurDiscours0Token()
 
         # Handles des organes Amont 0-token
         self._lmh_normalize = None
@@ -528,6 +530,7 @@ class AlixLogomatePipeline:
             "cycle_circadien_sommeil_0token": True,
             "moteur_graphe_multihop_0token": True,
             "moteur_agentif_multietapes_th117": True,
+            "analyseur_discours_comprehension_0token": True,
             "memoire_procedurale_playbooks_mmap": self.memoire_procedurale is not None and self.memoire_procedurale.stats()["total_procedures"] > 0,
             "c_core_10_cartouches_dll": self._c_bridge is not None,
             "arborescence_v15_lazy": self._arbo_available,
@@ -832,6 +835,26 @@ class AlixLogomatePipeline:
                 details={"operationnel_verbatim": True, "exploration_data": res_expl.get("data") or {}},
             )
 
+        # 1G-quater. Compréhension de Lecture & Analyse du Discours (0 token · OR 63 · FR/EN)
+        res_disc = self.analyseur_discours.executer(raw_q)
+        if res_disc is not None:
+            st_d = "REFUTE" if "REFUTE" in str(res_disc.get("mode", "")) or "CONTRADICTION" in str(res_disc.get("mode", "")) else (
+                "ABSTENTION" if "NON_MENTIONNE" in str(res_disc.get("mode", "")) else "PROUVE"
+            )
+            return PreuveAmont(
+                question_brute=raw_q,
+                question_normalisee=q_norm,
+                registre_qc=registre,
+                organe_source=f"Analyseur_Discours_0Token/{res_disc['mode']}",
+                statut=st_d,
+                signe_logique=-1 if st_d == "REFUTE" else (0 if st_d == "ABSTENTION" else 1),
+                synthese_niveau0=res_disc["synthese"],
+                faits_prouves=res_disc.get("faits") or [],
+                alertes_lucifer=alertes_in,
+                elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                details={"operationnel_verbatim": True, "discours_data": res_disc.get("data") or {}},
+            )
+
         # 1H. Sculpteur 3D Three.js de la Salle d'Alix (0 token · Code Three.js réel validé par sandbox TH117)
         if self.sculpteur_salle is not None:
             res_s = self.sculpteur_salle.sculpter_depuis_demande(
@@ -1087,6 +1110,13 @@ class AlixLogomatePipeline:
 
         # 2E-bis. Vérifier d'abord une éventuelle RÉFUTATION M- (Règle du Feu validée en 2D, ex. "Le RAID remplace une sauvegarde ?")
         chaine_2d = self.moteur_2d.raisonner(q_norm)
+        # Compréhension générale multi-phrases : si la prémisse noie la sonde, isoler le rhème / question cible !
+        if chaine_2d.verdict == "ABSTENTION":
+            focus_q = self.analyseur_discours.extraire_question_cible(raw_q)
+            if focus_q and focus_q != raw_q and focus_q != q_norm:
+                chaine_focus = self.moteur_2d.raisonner(focus_q)
+                if chaine_focus.verdict in ("PROUVE", "REFUTE"):
+                    chaine_2d = chaine_focus
         if chaine_2d.verdict == "REFUTE":
             f0 = chaine_2d.fiches_actives[0]
             synth = f"Non, c'est faux ({f0.concept}) : {chaine_2d.brule_declenche}. En réalité : {f0.vertical.to_text()}."
