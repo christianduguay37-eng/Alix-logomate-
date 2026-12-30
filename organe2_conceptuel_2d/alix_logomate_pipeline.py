@@ -91,9 +91,12 @@ def _toks(s: str) -> set:
 
 
 def _extrait_pertinent(extrait: str, sujet: str) -> bool:
-    """Un extrait n'est gravé que s'il ancre TOUTE entité codée (ex. Zorblax-999) ET partage un terme significatif."""
+    """Un extrait n'est gravé que s'il n'est pas un méta-log de test, ancre toute entité codée et partage un terme réel."""
     ext_n = norm_ascii(extrait)
     suj_n = norm_ascii(sujet)
+    # Ne jamais distiller ses propres anciens logs de tests / questions pièges depuis exocerveau_fts !
+    if re.search(r"\b(?:questions?\s+pieges?|absurdes?|doit\s+toujours\s+refuser|commence\s+a\s+halluciner|abstention)\b", ext_n):
+        return False
     # Garde anti-hallucination : toute entité codée (ex. Zorblax-999, Krazul-77) DOIT avoir son radical présent dans l'extrait !
     for m_ent in re.finditer(r"\b([a-z]{3,})[-_\s]?\d+\b", suj_n):
         radical = m_ent.group(1)
