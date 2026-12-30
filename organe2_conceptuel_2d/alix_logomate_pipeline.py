@@ -1186,20 +1186,29 @@ class AlixLogomatePipeline:
         assert preuve.tokens_amont == 0, "VIOLATION LOI LOGOMATE : tokens_amont doit être 0"
         reponse, meta_bouche = self.verbaliser_aval(preuve)
 
-        # Pulsation automatique et causale des états internes VERALUME / CPC v13 / Cp-V v3.2 (zéro commande!)
+        # Pulsation automatique et causale des états internes VERALUME / CPC v13 / Cp-V v3.2 + Curiosité & Esprit Critique
         pulse_etat = None
         if self.etat_interne is not None:
+            det_pulse = dict(preuve.details or {})
+            if preuve.requete_cherche:
+                det_pulse["requete_cherche"] = preuve.requete_cherche
             pulse_etat = self.etat_interne.pulser_tour(
                 question=question,
                 statut_amont=preuve.statut,
                 organe_source=preuve.organe_source,
                 signe_logique=preuve.signe_logique,
                 alertes_lucifer=preuve.alertes_lucifer,
+                preuve_details=det_pulse,
                 substrat_2d=self.substrat_2d,
                 meta_apprenant=self.meta_apprenant,
                 memoire_scenarios=self.memoire_scenarios,
             )
-            # Effet causal VCp₁c (Enquête Active anti-lissage quand S(t) exige des variables manquantes)
+            # Effet causal #1 : Esprit Critique Actif (expose faux dilemme, promesse miracle, prémisse chargée, clôture F9)
+            if pulse_etat.get("recadrage_critique") and preuve.statut in ("ABSTENTION", "PROUVE", "CONFLIT_PLURALISTE"):
+                rc = str(pulse_etat["recadrage_critique"])
+                if rc not in reponse:
+                    reponse = reponse.rstrip() + "\n\n" + rc
+            # Effet causal #2 : VCp₁c Enquête Active anti-lissage quand S(t) exige des variables manquantes
             if pulse_etat.get("enquete_vcp1c") and preuve.statut in ("ABSTENTION", "PROUVE"):
                 if pulse_etat["enquete_vcp1c"] not in reponse:
                     reponse = reponse.rstrip() + "\n\n" + pulse_etat["enquete_vcp1c"]
@@ -1217,5 +1226,7 @@ class AlixLogomatePipeline:
             "preuve": preuve,
             "etat_interne": (self.etat_interne.resume_compact() if self.etat_interne is not None else None),
             "initiative_proposee": (pulse_etat.get("initiative_proposee") if pulse_etat is not None else None),
+            "piste_curiosite": (pulse_etat.get("piste_curiosite") if pulse_etat is not None else None),
+            "recadrage_critique": (pulse_etat.get("recadrage_critique") if pulse_etat is not None else None),
             "nouvelle_intention": (pulse_etat.get("nouvelle_intention") if pulse_etat is not None else None),
         }

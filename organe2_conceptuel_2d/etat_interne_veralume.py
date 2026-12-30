@@ -62,6 +62,7 @@ if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
 from alix_2d_schema import norm_ascii
+from curiosite_esprit_critique import GestionnaireCuriositeEtCritique
 from memoire_hopfield_mmap import MemoireHopfieldMmap
 from mmap_conceptuel_2d import MorphoLexicalEncoder256
 
@@ -210,6 +211,7 @@ class EtatInterneVeralume:
         self._conn.execute("PRAGMA journal_mode=WAL;")
         self._conn.execute("PRAGMA synchronous=NORMAL;")
         self._init_db()
+        self.curiosite_critique = GestionnaireCuriositeEtCritique(self._conn)
 
         # Charger l'état persistant (continuité vivante inter-sessions !)
         self.etat: Dict[str, Any] = self._charger_etat()
@@ -320,6 +322,9 @@ class EtatInterneVeralume:
             "dernier_signal_humain": "NEUTRE",
             "derniere_posture": "CLAIRE_EQUILIBREE",
             "dernier_pattern": "PATTERN_NOMINAL",
+            "curiosite_K": 0.42,
+            "frontiere_curiosite": 0,
+            "vigilance_critique": 0.28,
             "derniere_initiative": None,
         }
 
@@ -497,6 +502,7 @@ class EtatInterneVeralume:
         organe_source: str,
         signe_logique: int,
         alertes_lucifer: Optional[List[str]] = None,
+        preuve_details: Optional[Dict[str, Any]] = None,
         substrat_2d: Any = None,
         meta_apprenant: Any = None,
         memoire_scenarios: Any = None,
@@ -645,7 +651,21 @@ class EtatInterneVeralume:
         pattern_v, q_enquete_vcp1c, souv_s = _detecter_pattern_enquete_vcp1c(question, statut_amont)
         souv_s = max(PLANCHER_SOUVERAINETE, souv_s)
 
-        # 9. Évaluation d'Initiative Spontanée Encadrée (gouvernée par seuils internes + TH117 !)
+        # 9. États Couplés : Curiosité Vivante (β₂* + Frontière) & Esprit Critique Actif (Δ_cog + VERITAS/F9)
+        cc_res = self.curiosite_critique.pulser_curiosite_et_critique(
+            question=question,
+            statut_amont=statut_amont,
+            beta2_vide=beta2,
+            delta_cog=d_cog,
+            signal_humain=sig_h["signal"],
+            prev_curiosite=float(st.get("curiosite_K", 0.42)),
+            prev_vigilance=float(st.get("vigilance_critique", 0.28)),
+            alertes_immunite=alertes,
+            preuve_details=preuve_details,
+            substrat_2d=substrat_2d,
+        )
+
+        # 10. Évaluation d'Initiative Spontanée Encadrée (gouvernée par seuils internes + TH117 !)
         tel = self.prise_de_terre_silicium()
         initiative = self._evaluer_initiative_spontanee(
             tel=tel,
@@ -683,6 +703,9 @@ class EtatInterneVeralume:
             "budget_attentionnel": BUDGETS_REGIME[regime],
             "signaux_homeo": sh,
             "dernier_pattern": pattern_v,
+            "curiosite_K": cc_res["curiosite_K"],
+            "frontiere_curiosite": cc_res["frontiere_ouverte"],
+            "vigilance_critique": cc_res["vigilance_critique"],
             "prise_de_terre": tel,
             "derniere_initiative": initiative,
         })
@@ -702,6 +725,10 @@ class EtatInterneVeralume:
             "enquete_vcp1c": q_enquete_vcp1c,
             "nouvelle_intention": nouvelle_int,
             "initiative_proposee": initiative,
+            "piste_curiosite": cc_res["piste_curiosite"],
+            "recadrage_critique": cc_res["recadrage_critique"],
+            "signaux_critiques": cc_res["signaux_critiques"],
+            "nouvelles_frontieres": cc_res["nouvelles_frontieres"],
         }
 
     def _evaluer_initiative_spontanee(
@@ -781,6 +808,9 @@ class EtatInterneVeralume:
             "souverainete_S": st["souverainete_S"],
             "phase_respiratoire": st["phase_respiratoire"],
             "regime": st["regime_attentionnel"],
+            "curiosite_K": st.get("curiosite_K", 0.42),
+            "frontiere_curiosite": st.get("frontiere_curiosite", 0),
+            "vigilance_critique": st.get("vigilance_critique", 0.28),
             "signal_humain": st["dernier_signal_humain"],
             "intentions_actives": len(self.diagnostiquer_intentions()),
             "r0_norme": st["r0_norme"],

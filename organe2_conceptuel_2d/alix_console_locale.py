@@ -402,6 +402,9 @@ def main() -> None:
             if out.get("initiative_proposee"):
                 init_p = out["initiative_proposee"]
                 print(f"\n  💡 [Initiative d'état · {init_p['type']}] {init_p['message']}")
+            elif out.get("piste_curiosite"):
+                pc = out["piste_curiosite"]
+                print(f"\n  🔎 [Curiosité · β₂*] {pc['message']}")
             if out["statut"] == "ACTION_PC" and not args.no_exec_pc:
                 op_spec = (out["preuve"].details or {}).get("op_pc")
                 if isinstance(op_spec, dict):
