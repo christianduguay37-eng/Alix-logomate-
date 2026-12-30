@@ -32,6 +32,7 @@ from alix_rwkv7_laser_engine import AlixRwkv7LaserEngine, Rwkv7LaserAdapter
 from bouche_vivante_mmap import BoucheVivanteMmap
 from cartouches_or import CARTOUCHES_DIR, installer_toutes_cartouches_or
 from distillateur_amont_0llm import distiller_en_alix_2d_0llm
+from etat_interne_veralume import EtatInterneVeralume
 from memoire_pratique_mmap import MemoirePratiqueMmap
 from memoire_procedurale_mmap import (
     PLAYBOOKS_OR_DIR,
@@ -93,6 +94,7 @@ def main() -> None:
     ap.add_argument("--store-procedures", type=str, default=str(_HERE / "memoire_procedurale"))
     ap.add_argument("--store-scenarios", type=str, default=str(_HERE / "memoire_scenarios"))
     ap.add_argument("--store-meta", type=str, default=str(_HERE / "memoire_meta"))
+    ap.add_argument("--store-etat", type=str, default=str(_HERE / "memoire_etat_interne"))
     ap.add_argument("--no-exec-pc", action="store_true", help="N'exécute pas automatiquement les outils PC en lecture seule (affiche uniquement <OP_JSON>)")
     ap.add_argument("--bouche", type=str, default="vivante", choices=["vivante", "zero", "rwkv7"], help="Bouche aval : vivante (0-token .mmap, défaut), zero (brut), ou rwkv7 (hérité)")
     ap.add_argument("--laser", type=str, default=_pick_default_laser())
@@ -120,6 +122,7 @@ def main() -> None:
             forger_et_sceller_playbooks_or(mem_proc)
     mem_scen = MemoireScenariosMmap(pathlib.Path(args.store_scenarios), dim=256, max_slots=4096)
     meta_app = MetaApprenant0Token(pathlib.Path(args.store_meta), dim=256, max_slots=4096)
+    etat_v = EtatInterneVeralume(pathlib.Path(args.store_etat), dim=256, max_slots=2048)
 
     laser_engine: AlixRwkv7LaserEngine | None = None
     bouche_vivante: BoucheVivanteMmap | None = None
@@ -152,6 +155,7 @@ def main() -> None:
         memoire_procedurale=mem_proc,
         memoire_scenarios=mem_scen,
         meta_apprenant=meta_app,
+        etat_interne=etat_v,
         enable_web=args.web,
     )
 
@@ -166,6 +170,7 @@ def main() -> None:
     print(f"   Organes Amont : {pipe.organes_actifs()}")
     print(f"   Bouche Aval   : {bouche_desc}")
     print(f"   Playbooks OR  : {mem_proc.stats()['total_procedures']} procédures exécutables (.mmap)")
+    print(f"   État Vivant   : {etat_v.resume_compact()}")
     print(f"   Web 0-LLM     : {'ON' if args.web else 'OFF (100 % hors-ligne)'}")
     print("   Commandes     : /trace | /organes | /mmap | /cartouches | /playbooks | /diag | /journal_pc")
     print("                   /scenarios | /scenario_json <fichier> | /maj_scenario | /verdict_scenario | /brier")
@@ -391,7 +396,12 @@ def main() -> None:
                     f"signe={out['signe_logique']} | tokens_amont={out['tokens_amont']} | {out['elapsed_amont_ms']:.2f} ms ──"
                 )
                 print(f"  ── Bouche : {out['meta_bouche']} ──")
+                if out.get("etat_interne"):
+                    print(f"  ── État VERALUME : {out['etat_interne']} ──")
             print(f"\nAlix > {out['reponse']}")
+            if out.get("initiative_proposee"):
+                init_p = out["initiative_proposee"]
+                print(f"\n  💡 [Initiative d'état · {init_p['type']}] {init_p['message']}")
             if out["statut"] == "ACTION_PC" and not args.no_exec_pc:
                 op_spec = (out["preuve"].details or {}).get("op_pc")
                 if isinstance(op_spec, dict):
@@ -404,6 +414,7 @@ def main() -> None:
             laser_engine.close()
         if bouche_vivante is not None:
             bouche_vivante.close()
+        etat_v.close()
         meta_app.close()
         mem_scen.close()
         mem_proc.close()

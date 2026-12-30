@@ -49,6 +49,7 @@ from alix_2d_schema import FicheConcept2D, norm_ascii
 from cascade_sources_0llm import CascadeSources0LLM
 from competences_operationnelles import executer_competence_operationnelle
 from distillateur_amont_0llm import distiller_en_alix_2d_0llm
+from etat_interne_veralume import EtatInterneVeralume
 from executeur_outils_pc import ExecuteurOutilsPC, ResultatOutilPC
 from immunite_logomate import ImmuniteLogomate
 from memoire_pratique_mmap import MemoirePratiqueMmap
@@ -191,6 +192,7 @@ class AlixLogomatePipeline:
         memoire_procedurale: Optional[MemoireProceduraleMmap] = None,
         memoire_scenarios: Optional[MemoireScenariosMmap] = None,
         meta_apprenant: Optional[MetaApprenant0Token] = None,
+        etat_interne: Optional[EtatInterneVeralume] = None,
         executeur_pc: Optional[ExecuteurOutilsPC] = None,
         source_cherche: Optional[Callable[[str], Optional[str]]] = None,
         enable_web: bool = False,
@@ -212,6 +214,7 @@ class AlixLogomatePipeline:
         self.memoire_procedurale = memoire_procedurale
         self.memoire_scenarios = memoire_scenarios
         self.meta_apprenant = meta_apprenant
+        self.etat_interne = etat_interne
         self.enable_competences_op = enable_competences_op
         self.enable_scenarios = enable_scenarios
 
@@ -483,6 +486,7 @@ class AlixLogomatePipeline:
             "competences_operationnelles_0token": bool(self.enable_competences_op),
             "moteur_scenarios_brier_0token": bool(self.enable_scenarios),
             "meta_apprenant_0token": self.meta_apprenant is not None,
+            "etat_interne_veralume_cpc_v13": self.etat_interne is not None,
             "memoire_procedurale_playbooks_mmap": self.memoire_procedurale is not None and self.memoire_procedurale.stats()["total_procedures"] > 0,
             "c_core_10_cartouches_dll": self._c_bridge is not None,
             "arborescence_v15_lazy": self._arbo_available,
@@ -1181,6 +1185,25 @@ class AlixLogomatePipeline:
         preuve = self.resoudre_amont(question, auto_apprendre=auto_apprendre)
         assert preuve.tokens_amont == 0, "VIOLATION LOI LOGOMATE : tokens_amont doit être 0"
         reponse, meta_bouche = self.verbaliser_aval(preuve)
+
+        # Pulsation automatique et causale des états internes VERALUME / CPC v13 / Cp-V v3.2 (zéro commande!)
+        pulse_etat = None
+        if self.etat_interne is not None:
+            pulse_etat = self.etat_interne.pulser_tour(
+                question=question,
+                statut_amont=preuve.statut,
+                organe_source=preuve.organe_source,
+                signe_logique=preuve.signe_logique,
+                alertes_lucifer=preuve.alertes_lucifer,
+                substrat_2d=self.substrat_2d,
+                meta_apprenant=self.meta_apprenant,
+                memoire_scenarios=self.memoire_scenarios,
+            )
+            # Effet causal VCp₁c (Enquête Active anti-lissage quand S(t) exige des variables manquantes)
+            if pulse_etat.get("enquete_vcp1c") and preuve.statut in ("ABSTENTION", "PROUVE"):
+                if pulse_etat["enquete_vcp1c"] not in reponse:
+                    reponse = reponse.rstrip() + "\n\n" + pulse_etat["enquete_vcp1c"]
+
         return {
             "question": question,
             "statut": preuve.statut,
@@ -1192,4 +1215,7 @@ class AlixLogomatePipeline:
             "synthese_niveau0": preuve.synthese_niveau0,
             "meta_bouche": meta_bouche,
             "preuve": preuve,
+            "etat_interne": (self.etat_interne.resume_compact() if self.etat_interne is not None else None),
+            "initiative_proposee": (pulse_etat.get("initiative_proposee") if pulse_etat is not None else None),
+            "nouvelle_intention": (pulse_etat.get("nouvelle_intention") if pulse_etat is not None else None),
         }
