@@ -46,6 +46,7 @@ if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
 from alix_2d_schema import FicheConcept2D, norm_ascii
+from atelier_poesie_0token import AtelierPoesie0Token
 from cascade_sources_0llm import CascadeSources0LLM
 from competences_operationnelles import executer_competence_operationnelle
 from cycle_circadien_sommeil_0token import CycleSommeilLogomate
@@ -281,6 +282,7 @@ class AlixLogomatePipeline:
         )
         self.moteur_multihop = MoteurGrapheMultiHop(substrat_2d)
         self.moteur_agentif = MoteurAgentifTH117(self.executeur_pc)
+        self.atelier_poesie = AtelierPoesie0Token()
 
         # Handles des organes Amont 0-token
         self._lmh_normalize = None
@@ -765,6 +767,31 @@ class AlixLogomatePipeline:
                         "humour_hid": res_hum["hid"],
                     },
                 )
+
+        # 1G-bis. Atelier Poétique 0-Token (scansion réelle, rimes, récitation classiques, haïkus 5-7-5, quatrains, poèmes ancrés 2D)
+        res_poe = self.atelier_poesie.repondre_poesie(
+            raw_q,
+            substrat_2d=self.substrat_2d,
+            etat_interne=self.etat_interne,
+        )
+        if res_poe is not None:
+            return PreuveAmont(
+                question_brute=raw_q,
+                question_normalisee=q_norm,
+                registre_qc=registre,
+                organe_source=f"Atelier_Poesie_0Token/{res_poe['mode']}",
+                statut="PROUVE",
+                signe_logique=1,
+                synthese_niveau0=res_poe["synthese"],
+                faits_prouves=res_poe.get("faits") or [],
+                alertes_lucifer=alertes_in,
+                elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                details={
+                    "operationnel_verbatim": True,
+                    "poesie_mode": res_poe["mode"],
+                    "data": res_poe.get("data") or {},
+                },
+            )
 
         # 1H. Sculpteur 3D Three.js de la Salle d'Alix (0 token · Code Three.js réel validé par sandbox TH117)
         if self.sculpteur_salle is not None:
