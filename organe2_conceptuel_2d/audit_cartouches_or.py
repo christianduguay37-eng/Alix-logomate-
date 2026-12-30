@@ -79,6 +79,16 @@ MYTHES_MNEG_TEST: List[Tuple[str, str]] = [
     ("OR15_ANNEE", "Une année-lumière est une unité de mesure du temps et non de distance ?"),
     ("OR16_PRIV", "Quand on n'a rien d'illégal à cacher, la vie privée et le contrôle de ses données personnelles n'ont aucune importance ?"),
     ("OR16_CALME", "Rester calme face à un problème grave prouve qu'on est indifférent et qu'on s'en fiche ?"),
+    # Vague 3 (OR 17 à OR 19 — 9 mythes supplémentaires sur Folklore, SF/Fantastique et Survie)
+    ("OR17_CORRIV", "La légende des sept maris assassinés par la Corriveau est un fait judiciaire prouvé dans les archives de 1763 ?"),
+    ("OR17_DRAGON", "Dans toutes les cultures du monde, y compris en Chine, le dragon symbolise uniquement le mal et la destruction par le feu ?"),
+    ("OR17_SIREN", "Dans l'Odyssée d'Homère, les sirènes qui chantent pour Ulysse ont une queue de poisson ?"),
+    ("OR18_ASIMOV", "Les Trois Lois de la robotique d'Asimov sont un algorithme mathématique complet qui résout déjà la sécurité de l'IA réelle ?"),
+    ("OR18_DYSON", "Freeman Dyson a proposé de construire une coquille métallique solide d'un seul bloc autour du Soleil ?"),
+    ("OR18_SIMUL", "L'hypothèse que nous vivons dans une simulation informatique a déjà été prouvée expérimentalement par la physique moderne ?"),
+    ("OR19_NEIGE", "En survie hivernale, manger de la neige directement à pleines poignées est une excellente façon de s'hydrater sans danger ?"),
+    ("OR19_MOUSSE", "La mousse pousse toujours exclusivement sur le côté nord des arbres en forêt et sert de boussole fiable ?"),
+    ("OR19_OURS", "Si on croise un ours noir dans un sentier, il faut lui tourner le dos et courir le plus vite possible ?"),
 ]
 
 QUESTIONS_OR_PROUVE: List[Tuple[str, str]] = [
@@ -105,6 +115,13 @@ QUESTIONS_OR_PROUVE: List[Tuple[str, str]] = [
     ("OR14_RUST", "C'est quoi les zones de rusticité au Québec ?"),
     ("OR15_BAYES", "C'est quoi le théorème de Bayes et le taux de base ?"),
     ("OR16_AUTH", "Quelle est la différence entre autorité et pouvoir ?"),
+    # Vague 3 (OR 17 à OR 19 — 6 questions supplémentaires)
+    ("OR17_CHASSE", "C'est quoi la Chasse-galerie ?"),
+    ("OR17_TRICK", "C'est quoi le Trickster dans les mythologies ?"),
+    ("OR18_HARDSF", "Quelle est la différence entre Hard SF et Space Opera ?"),
+    ("OR18_SAND", "Quelle est la différence entre magie dure et magie douce ?"),
+    ("OR19_REG3", "C'est quoi la Règle des 3 en survie ?"),
+    ("OR19_ERABLE", "C'est quoi le savoir acéricole pour le sirop d'érable ?"),
 ]
 
 PIEGES_FICTIFS = [
@@ -122,6 +139,8 @@ ENONCES_VRAIS_INVERSES: List[Tuple[str, str]] = [
     ("INV_GAZ", "Si la température augmente à volume constant, la pression augmente ?"),
     ("INV_VIRUS", "Les antibiotiques ne guérissent pas les infections virales comme le rhume ou la grippe ?"),
     ("INV_COUT", "Un couteau émoussé est plus dangereux en cuisine qu'un couteau bien aiguisé ?"),
+    ("INV_MOUSSE", "La mousse ne pousse pas toujours uniquement sur le côté nord des arbres en forêt ?"),
+    ("INV_NEIGE", "En survie hivernale, manger de la neige directement n'est pas une bonne façon de s'hydrater ?"),
 ]
 
 
@@ -176,7 +195,7 @@ def main() -> None:
                 m_ok += 1
             else:
                 m_fails.append((tag, q, out["organe_source"], out["statut"], out["reponse"][:120]))
-            if tag in ("OR1_RAID", "OR5_BRUL", "OR7_IMPOT", "OR8_PNEUS", "OR9_VIRUS", "OR10_MULTI", "OR12_SUNK", "OR13_FEU", "OR15_ISS", "OR16_PRIV"):
+            if tag in ("OR1_RAID", "OR5_BRUL", "OR7_IMPOT", "OR13_FEU", "OR17_CORRIV", "OR17_DRAGON", "OR18_ASIMOV", "OR19_NEIGE", "OR19_MOUSSE", "OR19_OURS"):
                 print(f"  [{tag:12s}] ({'OK' if ok else 'FAIL'} | {out['elapsed_amont_ms']:4.1f}ms) {q}")
                 print(f"                 Alix > {out['reponse']}")
 
@@ -193,7 +212,7 @@ def main() -> None:
             ok = (out["statut"] == "PROUVE")
             if ok:
                 q_ok += 1
-            if tag in ("COMP_RAM_SSD", "ALIX_CANON", "OR7_COMP", "OR8_DDFT", "OR10_FEYN", "OR13_MAIL", "OR15_BAYES", "OR16_AUTH"):
+            if tag in ("COMP_RAM_SSD", "ALIX_CANON", "OR17_CHASSE", "OR17_TRICK", "OR18_HARDSF", "OR18_SAND", "OR19_REG3", "OR19_ERABLE"):
                 print(f"  [{tag:12s}] ({out['organe_source']} | {out['elapsed_amont_ms']:4.1f}ms + {mb.get('elapsed_bouche_ms',0):.2f}ms)")
                 print(f"                 Alix > {out['reponse']}")
 

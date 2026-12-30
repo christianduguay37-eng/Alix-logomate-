@@ -849,6 +849,7 @@ OR_06_ALIX_LOGOMATE_CANON: List[FicheConcept2D] = [
 
 from professeur_cartouches_or_vague2_a import CARTOUCHES_VAGUE_2A
 from professeur_cartouches_or_vague2_b import CARTOUCHES_VAGUE_2B
+from professeur_cartouches_or_vague3 import CARTOUCHES_VAGUE_3
 
 TOUTES_LES_CARTOUCHES_OR: Dict[str, List[FicheConcept2D]] = {
     "or_01_informatique_systemes": OR_01_INFORMATIQUE_SYSTEMES,
@@ -859,6 +860,7 @@ TOUTES_LES_CARTOUCHES_OR: Dict[str, List[FicheConcept2D]] = {
     "or_06_alix_logomate_canon": OR_06_ALIX_LOGOMATE_CANON,
     **CARTOUCHES_VAGUE_2A,
     **CARTOUCHES_VAGUE_2B,
+    **CARTOUCHES_VAGUE_3,
 }
 
 
