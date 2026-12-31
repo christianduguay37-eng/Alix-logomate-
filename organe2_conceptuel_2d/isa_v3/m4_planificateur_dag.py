@@ -99,7 +99,7 @@ _NUM_WORDS_EN_FR: Dict[str, int] = {
 _MULTIVALUED_SLOT_PAT = re.compile(
     r"\b(?:star|starring|cast|actor|actress|appear|appeared|play|played|member|members|include|includes|"
     r"including|contain|contains|ingredient|ingredients|genre|genres|language|languages|one\s+of|among|"
-    r"both|ever|any|at\s+least|more\s+than|over|under|less\s+than|fewer\s+than|up\s+to|border|borders|"
+    r"both|ever|any|at\s+least|more\s+than|over|under|less\s+than|fewer\s+than|up\s+to|"
     r"neighbor|neighbors|between|vs|against|co-written|co-created|also)\b",
     re.IGNORECASE,
 )
@@ -159,18 +159,102 @@ def _norm_unit(u: str) -> str:
     return ul[:-1] if len(ul) > 3 and ul.endswith("s") else ul
 
 
-def _detect_morph_negation_flip(clause_txt: str, q_txt: str) -> Optional[str]:
-    """Détecte une négation morphologique EN (`un-/in-/im-/il-/ir-/non-/dis-` + racine dans Q, ou inverse)."""
+# Axes binaires exclusifs pour P1 piloté par le Focus + paires courtes P4_MORPH_EN
+_BINARY_FOCUS_AXES: Tuple[Tuple[str, str], ...] = (
+    ("north", "south"), ("northern", "southern"), ("east", "west"), ("eastern", "western"),
+    ("left", "right"), ("before", "after"), ("more", "less"), ("higher", "lower"),
+    ("older", "younger"), ("larger", "smaller"), ("longer", "shorter"), ("above", "below"),
+    ("inside", "outside"), ("upper", "lower"), ("inner", "outer"), ("east", "west"),
+    ("nord", "sud"), ("est", "ouest"), ("gauche", "droite"), ("avant", "apres"),
+)
+
+_SHORT_OPPOSITE_PAIRS: Tuple[Tuple[str, str], ...] = (
+    ("same", "different"), ("true", "false"), ("alive", "dead"), ("active", "inactive"),
+    ("public", "private"), ("legal", "illegal"), ("fiction", "nonfiction"),
+    ("official", "unofficial"), ("related", "unrelated"), ("direct", "indirect"),
+    ("valid", "invalid"), ("visible", "invisible"), ("possible", "impossible"),
+    ("eligible", "ineligible"), ("complete", "incomplete"), ("known", "unknown"),
+    ("lawful", "unlawful"), ("authorized", "unauthorized"), ("married", "unmarried"),
+    ("available", "unavailable"), ("dependent", "independent"), ("compatible", "incompatible"),
+)
+
+_ENUM_OR_RANGE_YEAR_PAT = re.compile(
+    r"(?:\b\d{4}\s*[-–—]\s*\d{4}\b|\b(?:from|between)\s+\d{4}\s+(?:to|and)\s+\d{4}\b|"
+    r"\b\d{4}\s*,\s*\d{4}(?:\s*,\s*(?:and\s+)?\d{4})+\b)",
+    re.IGNORECASE,
+)
+_ENUM_OR_RANGE_CARD_PAT = re.compile(
+    r"(?:\b\d{1,3}\s*,\s*\d{1,3}(?:\s*,\s*(?:and\s+)?\d{1,3})+\b|\b(?:from|between)\s+\d{1,3}\s+(?:to|and)\s+\d{1,3}\b)",
+    re.IGNORECASE,
+)
+
+
+def extraire_sujet_focus_question(q_clean: str) -> Tuple[str, str]:
+    """Sépare mécaniquement `(Sujet, Focus)` dans une question oui/non EN ou FR."""
+    q = q_clean.strip().rstrip("?!.")
+    ql = norm_ascii(q)
+
+    # 1. EN : "Is/Are/Was/Were there <Focus> of/in <Sujet>" -> Focus = <Focus>
+    m_th = re.match(r"^(?:is|are|was|were|will)\s+there\s+(?:a|an|any)?\s*(.+?)\s+(?:of|in|for|on)\s+(.+)$", ql)
+    if m_th:
+        return m_th.group(2).strip(), m_th.group(1).strip()
+
+    # 2. EN : "Do/Does/Did/Can/Could/Will/Would/Has/Have + [Sujet] + [Verbe/Focus]"
+    m_do = re.match(
+        r"^(?:do|does|did|can|could|will|would|should|has|have|had)\s+"
+        r"((?:the\s+|a\s+|an\s+)?[a-z0-9'-]+(?:\s+[a-z0-9'-]+){0,4}?)\s+"
+        r"((?:still|currently|actually|ever|legally|really|only|also|have|has|had|be|been|take|make|come|go|get|use|allow|require|exist|live|work|play|star|appear|contain|include|belong|border|fly|run|open|close|end|start|begin|happen|occur|cause|reduce|increase|produce|need|want|own|win|lose|die|kill|write|direct|create|invent|release|publish|air|hold|wear|eat|drink|speak|pay|cost|sell|buy|give|send|cover|support|mean|refer|equal|exceed|match|share|follow|lead|serve|act|become|remain|stay|still)\b.+)$",
+        ql,
+    )
+    if m_do:
+        return m_do.group(1).strip(), m_do.group(2).strip()
+
+    # 3. EN : "Is/Are/Was/Were + [Sujet] + [Focus]" (coupe sur marqueur de prédicat ou après NP sujet court)
+    m_be = re.match(
+        r"^(?:is|are|was|were)\s+((?:the\s+|a\s+|an\s+)?[a-z0-9'-]+(?:\s+[a-z0-9'-]+){0,3}?)\s+"
+        r"((?:a|an|the|in|on|at|from|still|currently|now|today|part|one|based|located|made|written|directed|created|invented|released|founded|born|dead|alive|legal|illegal|true|false|real|fictional|same|different|more|less|higher|lower|older|younger|larger|smaller|longer|shorter|north|south|east|west|before|after|above|below|inside|outside|public|private|active|open|closed|banned|allowed|permitted|mandatory|optional|federal|cancelled|canceled|defunct|eligible|ineligible|considered|known|called|used|related|able|unable|still)\b.+)$",
+        ql,
+    )
+    if m_be:
+        return m_be.group(1).strip(), m_be.group(2).strip()
+
+    # 4. FR : "Est-ce que [Sujet] [Verbe/Focus]" ou "Peut-on [Focus]"
+    m_fr1 = re.match(r"^(?:est-ce\s+vrai\s+qu[e']|est-ce\s+qu[e'])\s*([^,;]{2,35}?)\s+((?:est|sont|a|ont|peut|doit|fait|reduit|augmente|applique|redige|interdit|permet|compte)\b.+)$", ql)
+    if m_fr1:
+        return m_fr1.group(1).strip(), m_fr1.group(2).strip()
+    m_fr2 = re.match(r"^(?:peut-on|doit-on|faut-il)\s+(.+)$", ql)
+    if m_fr2:
+        return "", m_fr2.group(1).strip()
+
+    # Repli générique : couper aux 2-3 premiers mots après auxiliaire
+    toks = ql.split()
+    if len(toks) >= 4 and toks[0] in {"is", "are", "was", "were", "do", "does", "did", "can", "could", "has", "have", "will", "would"}:
+        cut = min(3, len(toks) - 2)
+        return " ".join(toks[1:cut]), " ".join(toks[cut:])
+    return "", ql
+
+
+def _detect_morph_negation_flip(clause_txt: str, focus_txt: str) -> Optional[str]:
+    """Patch #4 sur Focus : préfixes négatifs EN (`un-/in-/im-/il-/ir-/non-/dis-`) + paires opposées courtes."""
     c_words = set(re.findall(r"[a-z]{4,}", norm_ascii(clause_txt)))
-    q_words = set(re.findall(r"[a-z]{4,}", norm_ascii(q_txt)))
+    f_words = set(re.findall(r"[a-z]{4,}", norm_ascii(focus_txt)))
+    if not c_words or not f_words:
+        return None
+    # 1. Paires courtes fréquentes directement sur les lemmes du Focus
+    for a, b in _SHORT_OPPOSITE_PAIRS:
+        if (a in f_words and b in c_words and b not in f_words and a not in c_words):
+            return f"{a} vs {b}"
+        if (b in f_words and a in c_words and a not in f_words and b not in c_words):
+            return f"{b} vs {a}"
+    # 2. Paires préfixales morphologiques EN
     for pref in ("un", "in", "im", "il", "ir", "non", "dis"):
         for w in c_words:
             if w in _FALSE_MORPH_WORDS or not w.startswith(pref):
                 continue
             root = w[len(pref):]
-            if len(root) >= 4 and root in q_words and w not in q_words:
+            if len(root) >= 4 and root in f_words and w not in f_words:
                 return f"{w} vs {root}"
-        for w in q_words:
+        for w in f_words:
             if w in _FALSE_MORPH_WORDS or not w.startswith(pref):
                 continue
             root = w[len(pref):]
@@ -210,32 +294,40 @@ def _check_present_vs_ceased(best_fr: FrameISA, question_clean: str) -> Optional
 
 def _check_functional_value_contrast(
     passage_raw: str,
-    best_fr: FrameISA,
+    cand_fr: FrameISA,
     question_raw: str,
+    focus_txt: str,
     graphe: GrapheTypeISA,
 ) -> Optional[str]:
-    """Patch #1 (Tiroir 4) : Contraste de valeur sur slots FONCTIONNELS uniquement (jamais sur slots multi-valués !)."""
-    q_low = norm_ascii(question_raw)
-    p_low = norm_ascii(passage_raw)
-    f_low = norm_ascii(best_fr.raw_clause)
+    """Patch #1 (Tiroir 4) piloté par le Focus : année, cardinal/ordinal isolé, axe binaire, capitale/créateur.
 
-    # VERROU ANTI-FN OBLIGATOIRE : bloquer les slots multi-valués et les questions à seuil ouvert ("at least", "more than")
+    Verrou anti-FN obligatoire : jamais sur slots multi-valués, énumérations (`A, B, and C`) ni plages (`2012–2018`).
+    """
+    q_low = norm_ascii(question_raw)
+    foc_low = norm_ascii(focus_txt or question_raw)
+    p_low = norm_ascii(passage_raw)
+    f_low = norm_ascii(cand_fr.raw_clause)
+
+    # VERROU ANTI-FN OBLIGATOIRE : bloquer les slots multi-valués et les questions à seuil ouvert
     if _MULTIVALUED_SLOT_PAT.search(q_low):
         return None
+    # Verrous anti-énumération/plage séparés (une plage d'années ne bloque pas un cardinal de saisons !)
+    cand_has_year_range = bool(_ENUM_OR_RANGE_YEAR_PAT.search(cand_fr.raw_clause))
+    cand_has_card_range = bool(_ENUM_OR_RANGE_CARD_PAT.search(cand_fr.raw_clause))
 
-    # A. Slot fonctionnel ANNÉE PONCTUELLE (ex. "Was X released in 2018?" vs "released in 2016")
-    q_years = re.findall(r"\b(1[5-9]\d{2}|20\d{2})\b", q_low)
-    if q_years and _PUNCTUAL_YEAR_EVENT_PAT.search(q_low):
-        p_years_all = set(re.findall(r"\b(1[5-9]\d{2}|20\d{2})\b", p_low))
-        if p_years_all and not any(y in p_years_all for y in q_years):
-            # Confirmer que le passage mentionne bien une année différente sur une clause proche
+    # A. Année 4 chiffres dans le Focus (générique, pas limité à 3 verbes figés !)
+    if not re.search(r"\b(?:since|before|after|between|from|until|by|during)\s+(?:1[5-9]\d{2}|20\d{2})\b", foc_low):
+        q_years = re.findall(r"\b(1[5-9]\d{2}|20\d{2})\b", foc_low)
+        if q_years:
+            p_years_all = set(re.findall(r"\b(1[5-9]\d{2}|20\d{2})\b", p_low))
             f_years = re.findall(r"\b(1[5-9]\d{2}|20\d{2})\b", f_low)
-            p_y = f_years[0] if f_years else sorted(p_years_all)[0]
-            return f"VALEUR_EXCLUSIVE(année) : passage={p_y} != question={q_years[0]}"
+            if f_years and not cand_has_year_range and len(set(f_years)) == 1 and not any(y in p_years_all for y in q_years):
+                if not re.search(r"\b(1[5-9]\d{2}|20\d{2})\s*(?:,|and)\s*(1[5-9]\d{2}|20\d{2})\b", p_low):
+                    return f"VALEUR_EXCLUSIVE(année Focus) : passage={f_years[0]} != question={q_years[0]}"
 
-    # B. Slot fonctionnel QUANTITÉ TOTALE (ex. "Does X have 4 seasons?" vs "3 seasons")
-    q_counts = _COUNT_UNIT_PAT.findall(q_low)
-    if q_counts:
+    # B. Quantité totale / cardinal isolé avec unité dans le Focus (ex. "4 seasons" vs "3 seasons", "season 4" vs "season 3")
+    q_counts = _COUNT_UNIT_PAT.findall(foc_low)
+    if q_counts and not cand_has_card_range:
         p_counts = _COUNT_UNIT_PAT.findall(p_low)
         for qn_s, qu_s in q_counts:
             qn = _parse_int_word(qn_s)
@@ -244,28 +336,50 @@ def _check_functional_value_contrast(
                 continue
             same_unit_p = [_parse_int_word(pn_s) for pn_s, pu_s in p_counts if _norm_unit(pu_s) == qu and _parse_int_word(pn_s) is not None]
             if same_unit_p and qn not in same_unit_p:
-                # Vérifier que le texte ne dit pas "at least / over / more than" avant cette quantité
                 if not re.search(r"\b(?:at\s+least|over|more\s+than|at\s+most|nearly|around|about)\s+" + re.escape(str(same_unit_p[0])), p_low):
                     return f"VALEUR_EXCLUSIVE(quantité {qu}) : passage={same_unit_p[0]} != question={qn}"
 
-    # C. Slot fonctionnel RANG ORDINAL UNIQUE (ex. "Is X the first/largest?" vs "X is the second largest / third")
+    # B2. Pattern inversé "season 4" / "part 3" / "episode 5" dans le Focus
+    m_rev_q = re.search(r"\b(season|series|part|chapter|volume|book|episode|phase|tier|level|saison|partie)\s+(\d+|one|two|three|four|five|six|seven|eight|nine|ten)\b", foc_low)
+    if m_rev_q and not cand_has_card_range:
+        u_r = _norm_unit(m_rev_q.group(1))
+        qn_r = _parse_int_word(m_rev_q.group(2))
+        if qn_r is not None:
+            p_same = [_parse_int_word(pn) for pn, pu in _COUNT_UNIT_PAT.findall(p_low) if _norm_unit(pu) == u_r and _parse_int_word(pn) is not None]
+            # Si le passage dit "3 seasons" et la question demande "is there a season 4" -> qn_r (4) > max total (3) !
+            if p_same and qn_r > max(p_same) and str(qn_r) not in p_low:
+                return f"VALEUR_EXCLUSIVE({u_r} total) : max passage={max(p_same)} < question={qn_r}"
+
+    # C. Rang ordinal isolé dans le Focus (first/1st vs second/2nd vs third/3rd ...)
     for ord_map in _ORDINAL_RANK_GROUPS:
-        q_ords = {ord_map[w] for w in re.findall(r"\b[a-z0-9]+\b", q_low) if w in ord_map}
+        q_ords = {ord_map[w] for w in re.findall(r"\b[a-z0-9]+\b", foc_low) if w in ord_map}
         f_ords = {ord_map[w] for w in re.findall(r"\b[a-z0-9]+\b", f_low) if w in ord_map}
         if q_ords and f_ords and not (q_ords & f_ords):
-            # Anti-FN : ne pas réfuter si le rang demandé apparaît ailleurs dans le passage (ex. "first ... second ...")
             p_ords_all = {ord_map[w] for w in re.findall(r"\b[a-z0-9]+\b", p_low) if w in ord_map}
             if not (q_ords & p_ords_all):
                 return f"VALEUR_EXCLUSIVE(rang ordinal) : passage={sorted(f_ords)} != question={sorted(q_ords)}"
 
-    # D. Slot fonctionnel CAPITALE UNIQUE ("is <X> the capital of <Y>?" — insensible à la casse pour questions minuscules !)
+    # D. Axes binaires directionnels / exclusifs dans le Focus (north/south, east/west, left/right, before/after, more/less, higher/lower...)
+    foc_words = set(re.findall(r"[a-z]{3,}", foc_low))
+    f_words = set(re.findall(r"[a-z]{3,}", f_low))
+    p_words = set(re.findall(r"[a-z]{3,}", p_low))
+    for pa, pb in _BINARY_FOCUS_AXES:
+        if pa in foc_words and pb not in foc_words:
+            # Ne pas réfuter si le passage contient les deux pôles ("north and south") ou déjà pa
+            if pb in f_words and pa not in p_words:
+                return f"VALEUR_EXCLUSIVE(axe binaire Focus) : passage='{pb}' != question='{pa}'"
+        elif pb in foc_words and pa not in foc_words:
+            if pa in f_words and pb not in p_words:
+                return f"VALEUR_EXCLUSIVE(axe binaire Focus) : passage='{pa}' != question='{pb}'"
+
+    # E. Slot fonctionnel CAPITALE UNIQUE (insensible à la casse)
     m_cap_q = re.search(r"\bis\s+([a-z][a-z' -]{2,28}?)\s+the\s+capital\s+of\s+([a-z][a-z' -]{2,28})", q_low)
     if m_cap_q:
         city_q = m_cap_q.group(1).strip()
         if city_q not in _STOP_MATCH and city_q not in p_low and re.search(r"\bcapital\b", p_low):
             return f"VALEUR_EXCLUSIVE(capitale unique) : '{city_q}' absent comme capitale dans le passage"
 
-    # E. Slot fonctionnel CRÉATEUR / AUTEUR UNIQUE ("was X written/directed/created/invented by Y?" — insensible à la casse)
+    # F. Slot fonctionnel CRÉATEUR / AUTEUR UNIQUE (insensible à la casse)
     m_cr_q = re.search(r"\b(?:written|directed|created|invented|composed|painted)\s+by\s+([a-z][a-z'. -]{2,32})", q_low)
     if m_cr_q:
         creator_q = m_cr_q.group(1).strip(" ?.")
@@ -277,6 +391,21 @@ def _check_functional_value_contrast(
     return None
 
 
+def _negation_in_focus_subsegment(clause_raw: str, focus_toks: Set[str]) -> bool:
+    """Verrou de portée strict (Patch #2) : la négation doit résider dans le MÊME sous-segment que le Focus."""
+    if not has_effective_negation(clause_raw):
+        return False
+    # Si pas de virgule interne, vérifier simplement que la clause partage au moins 1 token du Focus
+    segs = [s.strip() for s in clause_raw.split(",") if s.strip()]
+    if len(segs) <= 1:
+        return bool(_toks_clean(clause_raw) & focus_toks)
+    # Avec virgules : vérifier qu'au moins un segment contenant la négation porte AUSSI un token du Focus
+    for seg in segs:
+        if has_effective_negation(seg) and (_toks_clean(seg) & focus_toks):
+            return True
+    return False
+
+
 def _check_partition_incompatibility(
     passage_raw: str,
     best_fr: FrameISA,
@@ -286,7 +415,7 @@ def _check_partition_incompatibility(
     """Patch #3 (Tiroir 3) : Collision sur partition fermée disjointe OR (avec verrous anti-FN)."""
     q_low = norm_ascii(question_raw)
     p_low = norm_ascii(passage_raw)
-    if _MULTIVALUED_SLOT_PAT.search(q_low):
+    if _MULTIVALUED_SLOT_PAT.search(q_low) or re.search(r"\bborders?\b", q_low):
         return None
     # Anti-FN "based on a true story" / "inspired by real events"
     if re.search(r"\b(?:based\s+on|inspired\s+by)\b", q_low):
@@ -591,39 +720,54 @@ class PlanificateurDAG:
                     confiance=0.97,
                 )
 
-        # --- B. Vérification par Primitives 80 + Antonymie/Équivalence M3 + Seuils horaires/numériques (CAS 2 + BoolQ !) ---
+        # --- B. Découpage (Sujet, Focus) + Scoring multi-phrases sur coréférence + Top-2 Focus ---
         q_frame = comp_q.frames[0] if comp_q.frames else None
         q_hour = _extract_hour(q_clean)
-        best_match: Optional[Tuple[float, FrameISA, str]] = None
+        sujet_q, focus_q = extraire_sujet_focus_question(q_clean)
+        focus_toks = _toks_clean(focus_q) or set(q_toks)
+        subj_toks = _toks_clean(sujet_q)
 
-        # Enrichir les tokens de la question via les classes d'équivalence OR du Module 3 !
+        # Enrichir les tokens Focus & globaux via les classes d'équivalence OR du Module 3 !
         q_toks_exp: Set[str] = set(q_toks)
+        focus_toks_exp: Set[str] = set(focus_toks)
         for t in list(q_toks):
-            q_toks_exp |= self.graphe.classe_equivalence(t, or_uniquement=True)
+            eq_t = self.graphe.classe_equivalence(t, or_uniquement=True)
+            q_toks_exp |= eq_t
+            if t in focus_toks:
+                focus_toks_exp |= eq_t
 
+        scored_frames: List[Tuple[float, float, FrameISA, str]] = []
         for fr in comp_t.frames:
-            f_toks = _toks_clean(fr.raw_clause)
+            text_for_match = fr.resolved_clause or fr.raw_clause
+            f_toks = _toks_clean(text_for_match)
             if not f_toks:
                 continue
             f_toks_exp: Set[str] = set(f_toks)
             for t in list(f_toks):
                 f_toks_exp |= self.graphe.classe_equivalence(t, or_uniquement=True)
 
-            inter = q_toks_exp & f_toks_exp
-            cov = len(inter) / float(max(1, len(q_toks)))
+            # Scoring pondéré prioritairement sur le FOCUS (pas noyé par le seul Sujet de la phrase 1 !)
+            f_raw_toks = _toks_clean(fr.raw_clause)
+            f_raw_exp = set(f_raw_toks)
+            for t in list(f_raw_toks):
+                f_raw_exp |= self.graphe.classe_equivalence(t, or_uniquement=True)
 
-            # Bonus fort si les primitives 80 sont identiques OU antonymes canoniques (`PERMETTRE` <-> `INTERDIRE`) !
+            focus_cov = len(focus_toks_exp & f_raw_exp) / float(max(1, len(focus_toks)))
+            subj_cov = (len(subj_toks & f_toks_exp) / float(max(1, len(subj_toks)))) if subj_toks else 0.0
+            full_cov = len(q_toks_exp & f_toks_exp) / float(max(1, len(q_toks)))
+
+            # Bonus fort si les primitives 80 sont identiques OU antonymes canoniques (`PERMETTRE` <-> `INTERDIRE`)
             prim_bonus = 0.0
             prim_rel = "LEX"
             if q_frame is not None:
                 if fr.primitive == q_frame.primitive and fr.primitive != "AGIR":
-                    prim_bonus = 0.30
+                    prim_bonus = 0.25
                     prim_rel = "SAME_PRIM"
                 elif self.graphe.sont_antonymes(fr.primitive.lower(), q_frame.primitive.lower(), or_uniquement=True):
                     prim_bonus = 0.40
                     prim_rel = "ANTONYM_PRIM"
 
-            # Vérifier seuil horaire (ex. "après 21h" vs question "à 22 h")
+            # Seuil horaire (ex. "après 21h" vs question "à 22 h")
             hr_th = _extract_hour_threshold(fr.raw_clause)
             if q_hour is not None and hr_th is not None:
                 op_h, h_seuil = hr_th
@@ -632,11 +776,19 @@ class PlanificateurDAG:
                     prim_bonus += 0.35
                     prim_rel += f"|SEUIL_H({q_hour:g}{op_h}{h_seuil:g})"
 
-            score = cov + prim_bonus
-            if best_match is None or score > best_match[0]:
-                best_match = (score, fr, prim_rel)
+            # Bonus si la clause porte CESSER sur une question au présent ("still", "currently", etc.)
+            if fr.aspect_op == "CESSER" and _check_present_vs_ceased(fr, q_clean) is not None:
+                prim_bonus += 0.35
+                prim_rel += "|CESSER"
 
-        if best_match is None or best_match[0] < 0.22:
+            # Priorité à la clause POST_BUT (thèse après but/however) sur une clause CONCEDEE !
+            role_mult = 1.22 if fr.clause_role == "POST_BUT" else (0.82 if fr.clause_role == "CONCEDEE" else 1.0)
+            score = (1.35 * focus_cov + 0.45 * subj_cov + 0.35 * full_cov + prim_bonus) * role_mult
+            scored_frames.append((score, focus_cov, fr, prim_rel))
+
+        scored_frames.sort(key=lambda x: (-x[0], -x[1]))
+
+        if not scored_frames or scored_frames[0][0] < 0.26:
             return ResultatPlanDAG(
                 operateur="VERIF",
                 statut="NON_MENTIONNE",
@@ -645,82 +797,133 @@ class PlanificateurDAG:
                 confiance=0.0,
             )
 
-        sc, best_fr, rel_tag = best_match
+        # Sélectionner le Top-2 des phrases/clauses porteuses du Focus (en évitant les doublons de même phrase si possible)
+        top_cands: List[Tuple[float, float, FrameISA, str]] = [scored_frames[0]]
+        for item in scored_frames[1:]:
+            if item[0] < 0.26:
+                break
+            if len(top_cands) < 2 and (item[2].phrase_idx != top_cands[0][2].phrase_idx or item[2].clause_role == "POST_BUT"):
+                top_cands.append(item)
+                break
+        if len(top_cands) < 2 and len(scored_frames) >= 2 and scored_frames[1][0] >= 0.35:
+            top_cands.append(scored_frames[1])
+
+        sc, top_fcov, best_fr, rel_tag = top_cands[0]
         trace = [
-            f"M1 normalisé : « {t_clean[:120]} »",
-            f"M2 Frame {best_fr.fid} : Prim={best_fr.primitive} | Pol={best_fr.polarite:+d} | Mod={best_fr.modalite} | Src={best_fr.source}",
+            f"M1 normalisé : « {t_clean[:110]} »",
+            f"M4 (Sujet='{sujet_q[:35]}' | Focus='{focus_q[:55]}') | Top-{len(top_cands)} Focus frames",
+            f"M2 Frame {best_fr.fid} [{best_fr.clause_role}] : Prim={best_fr.primitive} | Pol={best_fr.polarite:+d} | Src={best_fr.source}",
             f"M3 Alignement : {rel_tag} (score={sc:.2f})",
         ]
 
-        # 1. Contradiction directe par primitive antonyme (`PERMETTRE` vs `INTERDIRE`, `AUGMENTER` vs `DIMINUER`)
-        if "ANTONYM_PRIM" in rel_tag:
-            # Si la question demande PERMETTRE (+1) et le texte pose INTERDIRE (-1) -> REFUTE !
-            q_pol = q_frame.polarite if q_frame else +1
-            if (best_fr.polarite < 0 and q_pol > 0) or (best_fr.polarite > 0 and q_pol < 0):
+        # Vérifier s'il existe une clause POST_BUT dans la même phrase que `cand` (qui l'emporte sur CONCEDEE !)
+        post_but_by_pidx: Dict[int, FrameISA] = {
+            fr.phrase_idx: fr for fr in comp_t.frames if fr.clause_role == "POST_BUT"
+        }
+
+        # --- PASSE CHIRURGICALE SUR LE TOP-2 DES PHRASES PORTEUSES DU FOCUS ---
+        q_pol = q_frame.polarite if q_frame else +1
+        for c_sc, c_fcov, cand_fr, c_rel in top_cands:
+            # 1. Primitive antonyme directe (`PERMETTRE` vs `INTERDIRE`, `AUGMENTER` vs `DIMINUER`)
+            if "ANTONYM_PRIM" in c_rel:
+                if (cand_fr.polarite < 0 and q_pol > 0) or (cand_fr.polarite > 0 and q_pol < 0):
+                    return ResultatPlanDAG(
+                        operateur="VERIF",
+                        statut="VERIF_REFUTE",
+                        reponse=f"Non (réfuté par {cand_fr.primitive} vs {q_frame.primitive if q_frame else 'PERMETTRE'}) : « {cand_fr.raw_clause} ».",
+                        chaine_preuve=trace + [f"M3 {c_rel} sur {cand_fr.fid}"],
+                        trust_chaine="OR",
+                        confiance=round(min(0.98, c_sc), 2),
+                    )
+
+            # 2. Patch #2 — Aspectuel CESSER (t_apres = -1) vs question au présent actuel
+            cess_hit = _check_present_vs_ceased(cand_fr, q_clean)
+            if cess_hit is not None:
                 return ResultatPlanDAG(
                     operateur="VERIF",
                     statut="VERIF_REFUTE",
-                    reponse=f"Non (réfuté par {best_fr.primitive} vs {q_frame.primitive if q_frame else 'PERMETTRE'}) : « {best_fr.raw_clause} ».",
-                    chaine_preuve=trace,
+                    reponse=f"Non (état révolu — CESSER t_apres=-1) : « {cand_fr.raw_clause} ».",
+                    chaine_preuve=trace + [f"M2/M4 Aspectuel ({cand_fr.fid}) : {cess_hit}"],
                     trust_chaine="OR",
-                    confiance=round(min(0.98, sc), 2),
+                    t_avant=+1,
+                    t_apres=-1,
+                    confiance=round(min(0.96, c_sc + 0.15), 2),
                 )
 
-        # 2. Patch #2 — Aspectuel CESSER (t_apres = -1) vs question au présent actuel
-        cess_hit = _check_present_vs_ceased(best_fr, q_clean)
-        if cess_hit is not None:
-            trace.append(f"M2/M4 Aspectuel : {cess_hit}")
-            return ResultatPlanDAG(
-                operateur="VERIF",
-                statut="VERIF_REFUTE",
-                reponse=f"Non (état révolu — CESSER t_apres=-1) : « {best_fr.raw_clause} ».",
-                chaine_preuve=trace,
-                trust_chaine="OR",
-                t_avant=+1,
-                t_apres=-1,
-                confiance=round(min(0.96, sc + 0.15), 2),
-            )
+            # 3. Patch #1 — VALEUR_EXCLUSIVE piloté par le Focus (année, cardinal/ordinal, axe binaire, capitale/créateur)
+            val_hit = _check_functional_value_contrast(t_clean, cand_fr, q_clean, focus_q, self.graphe)
+            if val_hit is not None:
+                return ResultatPlanDAG(
+                    operateur="VERIF",
+                    statut="VERIF_REFUTE",
+                    reponse=f"Non ({val_hit}) : « {cand_fr.raw_clause} ».",
+                    chaine_preuve=trace + [f"M4 ({cand_fr.fid}) {val_hit}"],
+                    trust_chaine="OR",
+                    confiance=round(min(0.96, c_sc + 0.15), 2),
+                )
 
-        # 3. Patch #1 — Contraste de valeur sur slots FONCTIONNELS uniquement (VALEUR_EXCLUSIVE + anti-FN multi-valué)
-        val_hit = _check_functional_value_contrast(t_clean, best_fr, q_clean, self.graphe)
-        if val_hit is not None:
-            trace.append(f"M4 {val_hit}")
-            return ResultatPlanDAG(
-                operateur="VERIF",
-                statut="VERIF_REFUTE",
-                reponse=f"Non ({val_hit}) : « {best_fr.raw_clause} ».",
-                chaine_preuve=trace,
-                trust_chaine="OR",
-                confiance=round(min(0.96, sc + 0.15), 2),
-            )
+            # 4. Patch #3 — Partition fermée disjointe INCOMPATIBLE (OR uniquement)
+            part_hit = _check_partition_incompatibility(t_clean, cand_fr, q_clean, self.graphe)
+            if part_hit is not None:
+                return ResultatPlanDAG(
+                    operateur="VERIF",
+                    statut="VERIF_REFUTE",
+                    reponse=f"Non ({part_hit}) : « {cand_fr.raw_clause} ».",
+                    chaine_preuve=trace + [f"M3 ({cand_fr.fid}) {part_hit}"],
+                    trust_chaine="OR",
+                    confiance=round(min(0.96, c_sc + 0.15), 2),
+                )
 
-        # 4. Patch #3 — Collision sur partition fermée disjointe INCOMPATIBLE (OR uniquement)
-        part_hit = _check_partition_incompatibility(t_clean, best_fr, q_clean, self.graphe)
-        if part_hit is not None:
-            trace.append(f"M3 {part_hit}")
-            return ResultatPlanDAG(
-                operateur="VERIF",
-                statut="VERIF_REFUTE",
-                reponse=f"Non ({part_hit}) : « {best_fr.raw_clause} ».",
-                chaine_preuve=trace,
-                trust_chaine="OR",
-                confiance=round(min(0.96, sc + 0.15), 2),
-            )
+            # 5. Patch #4 — Négation morphologique EN + paires opposées courtes sur les lemmes du Focus
+            morph_hit = _detect_morph_negation_flip(cand_fr.raw_clause, focus_q or q_clean)
+            if morph_hit is not None:
+                return ResultatPlanDAG(
+                    operateur="VERIF",
+                    statut="VERIF_REFUTE",
+                    reponse=f"Non (opposition lexicale/morphologique {morph_hit}) : « {cand_fr.raw_clause} ».",
+                    chaine_preuve=trace + [f"M4 Négation morphologique EN ({cand_fr.fid}) : {morph_hit}"],
+                    trust_chaine="OR",
+                    confiance=round(min(0.95, c_sc + 0.15), 2),
+                )
 
-        # 5. Détection fine de polarité / négation (masquée 'not only / not just') / morphologie EN / antonymie OR
-        q_pol = q_frame.polarite if q_frame else +1
-        q_desc = bool(q_frame and q_frame.quantif == "DESCENDANT")
-        f_desc = (best_fr.quantif == "DESCENDANT")
+            # 6. Opérateurs restrictifs ("instead of / rather than / unlike / except" + "only / solely")
+            m_restr = re.search(r"\b(?:instead\s+of|rather\s+than|unlike|except(?:\s+for)?)\s+([a-z0-9' -]{2,35})", norm_ascii(cand_fr.raw_clause))
+            if m_restr:
+                excl_toks = _toks_clean(m_restr.group(1))
+                if excl_toks and (excl_toks & focus_toks) and not re.search(r"\b(?:instead|rather|unlike|except)\b", q_low):
+                    return ResultatPlanDAG(
+                        operateur="VERIF",
+                        statut="VERIF_REFUTE",
+                        reponse=f"Non (opérateur restrictif « {m_restr.group(0)} ») : « {cand_fr.raw_clause} ».",
+                        chaine_preuve=trace + [f"Opérateur restrictif EN contredit ({cand_fr.fid}) : {m_restr.group(0)}"],
+                        trust_chaine="OR",
+                        confiance=round(min(0.95, c_sc + 0.15), 2),
+                    )
+            if re.search(r"\b(?:only|solely|exclusively|seul|seule|uniquement|seulement)\b", norm_ascii(cand_fr.raw_clause)):
+                q_caps = {norm_ascii(m.group(1)) for m in re.finditer(r"(?<!^)\b([A-Z][a-z]{3,})\b", question_brute)}
+                if any(c not in norm_ascii(texte_brut) for c in q_caps):
+                    return ResultatPlanDAG(
+                        operateur="VERIF",
+                        statut="VERIF_REFUTE",
+                        reponse=f"Non (exclusivité contredite) : « {cand_fr.raw_clause} ».",
+                        chaine_preuve=trace + [f"Exclusivité contredite ({cand_fr.fid})"],
+                        trust_chaine="OR",
+                        confiance=round(min(0.94, c_sc + 0.15), 2),
+                    )
 
-        # Négation morphologique EN (`un-/in-/im-/il-/ir-/non-/dis-` quand la racine est dans la question)
-        morph_hit = _detect_morph_negation_flip(best_fr.raw_clause, q_clean)
-        if morph_hit is not None:
-            trace.append(f"M4 Négation morphologique EN : {morph_hit}")
+        # --- PASSE POLARITY_NEG SOUS VERROU DE PORTÉE STRICT (SOUS-CLAUSE DU FOCUS + PRIORITÉ POST_BUT) ---
+        pol_fr = best_fr
+        # Si `best_fr` est CONCEDEE et qu'une sous-clause POST_BUT dans la même phrase porte aussi le Focus -> POST_BUT fait foi !
+        if pol_fr.clause_role == "CONCEDEE" and pol_fr.phrase_idx in post_but_by_pidx:
+            pb = post_but_by_pidx[pol_fr.phrase_idx]
+            if _toks_clean(pb.raw_clause) & focus_toks:
+                pol_fr = pb
+                trace.append(f"Priorité adversative POST_BUT : {pb.fid} prévaut sur CONCEDEE {best_fr.fid}")
 
-        # Vérifier antonymie lexicale OR entre les mots de contenu du frame et de la question
+        # Antonymie lexicale OR strictement sur le Focus
         lex_ant = False
-        f_raw_toks = _toks_clean(best_fr.raw_clause)
-        for qt in q_toks:
+        f_raw_toks = _toks_clean(pol_fr.raw_clause)
+        for qt in focus_toks:
             for ft in f_raw_toks:
                 if qt != ft and self.graphe.sont_antonymes(qt, ft, or_uniquement=True):
                     lex_ant = True
@@ -729,33 +932,21 @@ class PlanificateurDAG:
             if lex_ant:
                 break
 
-        # Exclusivité ("only / solely / seul / uniquement") : si la question mentionne une entité hors du frame exclusif -> REFUTE
-        excl_flip = False
-        if re.search(r"\b(?:only|solely|exclusively|seul|seule|uniquement|seulement)\b", norm_ascii(best_fr.raw_clause)):
-            q_caps = {norm_ascii(m.group(1)) for m in re.finditer(r"(?<!^)\b([A-Z][a-z]{3,})\b", question_brute)}
-            if any(c not in norm_ascii(texte_brut) for c in q_caps):
-                excl_flip = True
-                trace.append("Exclusivité contredite (entité absente du périmètre exclusif)")
-
-        # Restrictifs "instead of <X>" / "rather than <X>" / "unlike <X>" / "except <X>" / "without <X>"
-        restr_flip = False
-        m_restr = re.search(r"\b(?:instead\s+of|rather\s+than|unlike|except(?:\s+for)?)\s+([a-z0-9' -]{2,35})", norm_ascii(best_fr.raw_clause))
-        if m_restr:
-            excl_toks = _toks_clean(m_restr.group(1))
-            if excl_toks and (excl_toks & q_toks) and not re.search(r"\b(?:instead|rather|unlike|except)\b", q_low):
-                restr_flip = True
-                trace.append(f"Opérateur restrictif EN contredit : {m_restr.group(0)}")
-
-        # Négation / incompatibilité de polarité (respecte le verrou anti-FN 'not only / not just' déjà dans M2)
-        pol_conflict = (best_fr.polarite < 0 and q_pol > 0) or (best_fr.polarite > 0 and q_pol < 0)
-        monotone_flip = (f_desc != q_desc) and has_effective_negation(best_fr.raw_clause)
-        is_refuted = (pol_conflict ^ lex_ant) or (morph_hit is not None) or excl_flip or restr_flip or monotone_flip
+        # Verrou de portée strict sur POLARITY_NEG : la négation doit être dans la MÊME sous-clause/segment que le Focus !
+        # (Jamais déclenchée depuis une clause CONCEDEE "Although ... did not ..." si la clause principale est positive !)
+        neg_in_focus_scope = (
+            pol_fr.clause_role != "CONCEDEE"
+            and _negation_in_focus_subsegment(pol_fr.raw_clause, focus_toks)
+        )
+        q_has_neg = has_effective_negation(focus_q or q_clean)
+        pol_conflict = (neg_in_focus_scope and not q_has_neg and pol_fr.polarite < 0) or (q_has_neg and pol_fr.polarite > 0 and not neg_in_focus_scope)
+        is_refuted = pol_conflict ^ lex_ant
 
         if is_refuted:
             return ResultatPlanDAG(
                 operateur="VERIF",
                 statut="VERIF_REFUTE",
-                reponse=f"Non, réfuté par le passage : « {best_fr.raw_clause} ».",
+                reponse=f"Non, réfuté dans la sous-clause du Focus : « {pol_fr.raw_clause} ».",
                 chaine_preuve=trace,
                 trust_chaine="OR",
                 confiance=round(min(0.95, sc + 0.15), 2),
@@ -764,7 +955,7 @@ class PlanificateurDAG:
         return ResultatPlanDAG(
             operateur="VERIF",
             statut="VERIF_CONFIRME",
-            reponse=f"Oui, confirmé par le passage : « {best_fr.raw_clause} ».",
+            reponse=f"Oui, confirmé par le passage : « {pol_fr.raw_clause} ».",
             chaine_preuve=trace,
             trust_chaine="OR",
             confiance=round(min(0.95, sc + 0.15), 2),

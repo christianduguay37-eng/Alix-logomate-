@@ -262,8 +262,43 @@ def main() -> int:
     check("Patch 4A : Négation morphologique EN (ineligible vs eligible) -> VERIF_REFUTE", r_morph.statut == "VERIF_REFUTE", r_morph.reponse)
     check("Patch 4B (Anti-FN critique) : 'not only ... but also' & 'not just' NE renversent JAMAIS la polarité", r_notonly.statut == "VERIF_CONFIRME" and r_notjust.statut == "VERIF_CONFIRME", f"not_only={r_notonly.statut} not_just={r_notjust.statut}")
 
+    # ==================================================================
+    # TESTS UNITAIRES GÉNÉRAUX : FOCUS, CORÉFÉRENCE EN, PORTÉE & ANTI-FN
+    # ==================================================================
+    # 1. Coréférence EN multi-phrases (sujet en phrase 1, verdict en phrase 3 avec "It")
+    p_coref_en = (
+        "Starlight is a Canadian science fiction television series created for network broadcast. "
+        "The story follows a crew traveling across deep space. "
+        "It was cancelled in 2016 after three seasons."
+    )
+    r_coref1 = m4.verifier_sur_texte(p_coref_en, "Is Starlight still on the air?")
+    r_coref2 = m4.verifier_sur_texte(p_coref_en, "Is there a season 4 of Starlight?")
+    check("Focus + Coréférence EN multi-phrases : phrase 3 'It was cancelled' -> VERIF_REFUTE", r_coref1.statut == "VERIF_REFUTE", r_coref1.reponse)
+    check("Focus + Coréférence EN : 'season 4' vs 'three seasons' -> VERIF_REFUTE", r_coref2.statut == "VERIF_REFUTE", r_coref2.reponse)
+
+    # 2. Portée stricte de POLARITY_NEG sur concessive ("Although ... did not ..., it ...")
+    p_conc_en = "Although Marcus did not attend university, he became a successful architect in Montreal."
+    r_conc_ok = m4.verifier_sur_texte(p_conc_en, "Did Marcus become a successful architect?")
+    check("Portée POLARITY_NEG (Anti-FN) : négation dans 'Although ... did not' NE réfute PAS la principale", r_conc_ok.statut == "VERIF_CONFIRME", r_conc_ok.reponse)
+
+    # 3. Priorité adversative "A, but B" (polarité de B prévaut)
+    p_but = "The bridge was initially open to heavy trucks, but it is not open to heavy trucks anymore."
+    r_but = m4.verifier_sur_texte(p_but, "Is the bridge open to heavy trucks?")
+    check("Priorité adversative POST_BUT : 'but it is not open' prévaut -> VERIF_REFUTE", r_but.statut == "VERIF_REFUTE", r_but.reponse)
+
+    # 4. P1 Focus sur axe binaire & P4_MORPH_EN sur paire courte
+    r_axis = m4.verifier_sur_texte("The river flows toward the southern border of the valley.", "Does the river flow toward the northern border?")
+    r_short = m4.verifier_sur_texte("The school is a private institution funded by tuition.", "Is the school a public institution?")
+    check("P1 Focus axe binaire (southern vs northern) -> VERIF_REFUTE", r_axis.statut == "VERIF_REFUTE", r_axis.reponse)
+    check("P4 Focus paire courte (private vs public) -> VERIF_REFUTE", r_short.statut == "VERIF_REFUTE", r_short.reponse)
+
+    # 5. Verrou anti-FN sur énumération / plage d'années
+    p_enum = "The festival took place in 2014, 2016, and 2018 across three cities."
+    r_enum = m4.verifier_sur_texte(p_enum, "Did the festival take place in 2016?")
+    check("P1 Anti-FN énumération ('2014, 2016, and 2018') -> VERIF_CONFIRME", r_enum.statut == "VERIF_CONFIRME", r_enum.statut)
+
     print("=" * 84)
-    print(f"RÉSULTAT SUITE TDD JOUR 1 (ISA V3 · 5 CAS-TORTURE + MATRICES + 4 PATCHES) : {passed}/{total} PASS (0 token)")
+    print(f"RÉSULTAT SUITE TDD JOUR 1 (ISA V3 · 5 CAS-TORTURE + MATRICES + FOCUS) : {passed}/{total} PASS (0 token)")
     print("=" * 84)
     return 0 if passed == total else 1
 

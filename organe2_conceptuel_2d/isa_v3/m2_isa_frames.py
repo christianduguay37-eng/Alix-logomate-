@@ -133,6 +133,9 @@ class FrameISA:
     source: str = "AUTEUR"              # AUTEUR ou source citée / imbriquée ("vérificateur", "direction")
     strate: str = "OBS"                 # OBS | DEF | MEC | EXT | NORM
     raw_clause: str = ""
+    resolved_clause: str = ""           # clause avec coréférence de sujet résolue (phrases 2..N -> sujet phrase 1)
+    clause_role: str = "PRINCIPALE"     # PRINCIPALE | CONCEDEE | POST_BUT
+    phrase_idx: int = 0
     karttunen_sig: Optional[str] = None
     aspect_op: Optional[str] = None
     valeurs_numeriques: List[Tuple[float, str]] = field(default_factory=list)
@@ -167,7 +170,7 @@ class ResultatCompilationISA:
 _LEX_PRIMITIVES: List[Tuple[str, str, int, Optional[str]]] = [
     # Normes & Règles (Famille 4)
     (r"\b(?:proscrit|proscrire|interdit|interdire|interdite|defend|prohibe|prohibited|forbidden|banned|outlawed|illegal|illegally)\b", "INTERDIRE", -1, "EMPECHER"),
-    (r"\b(?:permet|permettre|permis|autorise|autoriser|autorisee?|legal|legale|legalement|allowed|permitted|legally|can\s+legally)\b", "PERMETTRE", +1, None),
+    (r"\b(?:permet|permettre|(?<!sans\s)permis|autorise|autoriser|autorisee?|legal|legale|legalement|allowed|permitted|legally|can\s+legally)\b", "PERMETTRE", +1, None),
     (r"\b(?:doit|doivent|faut|oblige|obliger|obligatoire|impose|imposer|imposes?|tenu\s+de|must|mandatory|required|have\s+to)\b", "OBLIGER", +1, "FORCER"),
     (r"\b(?:dispense|exempter|exonere|exoneree|exempt|waived)\b", "DISPENSER", +1, None),
     (r"\b(?:sauf\s+si|a\s+moins\s+que|exception|hormis|unless|except)\b", "EXCEPTION_DE", -1, None),
@@ -233,8 +236,9 @@ _NON_NEGATING_IDIOM_PAT = re.compile(
 )
 
 # Marqueurs aspectuels EN/FR projetant CESSER (t_avant=+1, t_apres=-1) — Patch #2
+# Exclut explicitement "formerly known as / called / named" (simple renommage, pas cessation d'existence !)
 _CESSATION_EN_FR_PAT = re.compile(
-    r"\b(?:formerly|used\s+to|no\s+longer|ended\s+in|ended\s+on|cancelled|canceled|disbanded|defunct|"
+    r"\b(?:formerly(?!\s+(?:known|called|named|titled)\b)|used\s+to|no\s+longer|ended\s+in|ended\s+on|cancelled|canceled|disbanded|defunct|"
     r"abolished|repealed|retired|died\s+in|died\s+on|deceased|ceased\s+to|discontinued|closed\s+permanently|"
     r"demolished|extinct|was\s+a\s+former|is\s+a\s+former|autrefois|jadis|a\s+pris\s+fin|dissous|aboli|abrog[eé]|d[eé]c[eé]d[eé]|ferm[eé]\s+d[eé]finitivement)\b",
     re.IGNORECASE,
@@ -333,6 +337,94 @@ def _extract_perimetre(txt: str) -> str:
     return " | ".join(dict.fromkeys(h.strip() for h in hits))
 
 
+_TOPIC_HEAD_PAT = re.compile(
+    r"^(?:the\s+|a\s+|an\s+|le\s+|la\s+|l'|les\s+)?([^,;:.!?]{2,55}?)\s+"
+    r"(?:is|was|are|were|has|have|had|refers?\s+to|consists?|became|aired|premiered|stars?|est|[eé]tait|sont|a\s+[eé]t[eé]|d[eé]signe)\b",
+    re.IGNORECASE,
+)
+_ANAPH_SUBJ_PAT = re.compile(
+    r"\b(it|its|he|his|she|her|they|their|this|the\s+(?:show|series|film|movie|company|country|state|city|law|act|rule|song|book|novel|album|band|group|game|team|character|network|channel|organization|building|bridge|park|island|river|planet|species|animal|plant|drug|compound)|"
+    r"il|elle|ils|elles|la\s+s[eé]rie|le\s+film|l'entreprise|le\s+projet|le\s+r[eè]glement|la\s+loi)\b",
+    re.IGNORECASE,
+)
+
+
+def _extract_main_topic_entity(first_sentence: str) -> str:
+    """Extrait l'entité sujet saillante de la phrase 1 d'un paragraphe (EN/FR)."""
+    m = _TOPIC_HEAD_PAT.match(first_sentence.strip())
+    if m:
+        cand = m.group(1).strip(" ,;:\"'()")
+        if 2 <= len(cand) <= 55 and norm_ascii(cand) not in {"it", "he", "she", "they", "there", "this", "il", "elle", "on"}:
+            return cand
+    # Repli : premier syntagme capitalisé
+    mc = re.search(r"\b([A-ZÀ-Ÿ][a-zà-ÿA-ZÀ-Ÿ0-9' -]{2,35})\b", first_sentence)
+    return mc.group(1).strip() if mc else ""
+
+
+def _split_subclauses_with_roles(core: str) -> List[Tuple[str, str]]:
+    """Découpe une phrase en sous-clauses typées `(texte, role)` : PRINCIPALE | CONCEDEE | POST_BUT.
+
+    Respecte les frontières concessives (`although/though/while/whereas/despite/even though/bien que/malgré`)
+    et adversatives (`but/however/yet/mais/cependant/pourtant/toutefois`), ainsi que `;` et `, ` quand suivi d'une clause.
+    """
+    s = core.strip(" .")
+    if not s:
+        return []
+
+    # 1. Concession frontale : "Although/Though/Even though/Despite/While/Whereas/Bien que <A>, <B>"
+    m_front = re.match(
+        r"^(?:although|even\s+though|though|despite|while|whereas|bien\s+qu[e']|m[eê]me\s+si|malgr[eé])\s+(.+?),\s+(.+)$",
+        s,
+        re.IGNORECASE,
+    )
+    if m_front and len(m_front.group(1).strip()) >= 4 and len(m_front.group(2).strip()) >= 4:
+        left_part = m_front.group(1).strip(" ,;")
+        right_rest = m_front.group(2).strip(" ,;")
+        # Re-découper éventuellement la partie droite si elle contient un pivot adversatif
+        return [(left_part, "CONCEDEE")] + _split_subclauses_with_roles(right_rest)
+
+    # 2. Pivot adversatif médian : "<A>, but/however/yet/mais/cependant/pourtant/toutefois <B>"
+    #    (Attention : ne JAMAIS couper sur "not only ... but also" !)
+    if not _NON_NEGATING_IDIOM_PAT.search(s):
+        m_adv = re.search(
+            r"^(.{5,}?)[,;]?\s+\b(?:but|however|yet|nevertheless|mais|cependant|pourtant|toutefois|n[eé]anmoins)\b[,]?\s+(.{5,})$",
+            s,
+            re.IGNORECASE,
+        )
+        if m_adv:
+            a_part = m_adv.group(1).strip(" ,;")
+            b_part = m_adv.group(2).strip(" ,;")
+            # Découper aussi `a_part` s'il contient une clause indépendante avant ", ça / , il / , elle"
+            m_acs = re.search(r"^(.{8,}?),\s+((?:ça|ca|il|elle|ils|elles)\s+.{6,})$", a_part, re.I)
+            if m_acs:
+                return [
+                    (m_acs.group(1).strip(" ,;"), "PRINCIPALE"),
+                    (m_acs.group(2).strip(" ,;"), "CONCEDEE"),
+                    (b_part, "POST_BUT"),
+                ]
+            return [(a_part, "CONCEDEE"), (b_part, "POST_BUT")]
+
+    # 3. Concession médiane : "<A>, although/though/while/whereas/même si/bien que <B>"
+    m_med = re.search(
+        r"^(.{5,}?)[,;]?\s+\b(?:although|even\s+though|though|while|whereas|m[eê]me\s+si|bien\s+qu[e'])\b\s+(.{5,})$",
+        s,
+        re.IGNORECASE,
+    )
+    if m_med:
+        return [(m_med.group(1).strip(" ,;"), "PRINCIPALE"), (m_med.group(2).strip(" ,;"), "CONCEDEE")]
+
+    # 4. Point-virgule ou virgule suivie d'un pronom sujet indépendant (", ça ", ", il ", ", elle ") -> deux clauses distinctes
+    if ";" in s:
+        segs = [p.strip(" ,;") for p in s.split(";") if len(p.strip()) >= 4]
+        if len(segs) >= 2:
+            return [(seg, "PRINCIPALE") for seg in segs]
+    m_cs = re.search(r"^(.{8,}?),\s+((?:ça|ca|il|elle|ils|elles)\s+.{6,})$", s, re.I)
+    if m_cs:
+        return [(m_cs.group(1).strip(" ,;"), "PRINCIPALE"), (m_cs.group(2).strip(" ,;"), "PRINCIPALE")]
+
+    return [(s, "PRINCIPALE")]
+
+
 class CompilateurFramesISA:
     """Module 2 : Compile n'importe quel texte en `FrameISA` + projections Karttunen / Aspect / Irréel."""
 
@@ -366,7 +458,9 @@ class CompilateurFramesISA:
             fid_num += 1
             return f"F{fid_num}"
 
-        for sent in sents:
+        main_topic = _extract_main_topic_entity(sents[0]) if sents else ""
+
+        for p_idx, sent in enumerate(sents):
             # --- 1. Détection de l'IRRÉEL DU PASSÉ ("Si X avait..., Y aurait (été)...") ---
             m_irr = _IRREEL_PASSE_PAT.search(sent)
             if m_irr:
@@ -385,13 +479,13 @@ class CompilateurFramesISA:
                     fid=fid_a, agent=ag_ant, primitive=p_ant, patient=act_ant,
                     polarite=-1, modalite="CONTREFACTUEL", temps=_extract_temps(ant_txt),
                     perimetre=perimetre_defaut or _extract_perimetre(sent),
-                    source=source_defaut, strate="EXT", raw_clause=ant_txt,
+                    source=source_defaut, strate="EXT", raw_clause=ant_txt, resolved_clause=ant_txt, phrase_idx=p_idx,
                 ))
                 frames.append(FrameISA(
                     fid=fid_c, agent=suj_cons, primitive=p_cons, patient=act_cons,
                     polarite=-1, modalite="CONTREFACTUEL", temps=_extract_temps(cons_txt),
                     perimetre=perimetre_defaut or _extract_perimetre(sent),
-                    source=source_defaut, strate="EXT", raw_clause=cons_txt,
+                    source=source_defaut, strate="EXT", raw_clause=cons_txt, resolved_clause=cons_txt, phrase_idx=p_idx,
                 ))
                 irreels.append({
                     "antecedent": ant_txt,
@@ -417,17 +511,18 @@ class CompilateurFramesISA:
                 cur_source = m_src.group(1).strip()
                 core = m_src.group(2).strip()
 
-            # Découper les clauses concessives / coordonnées ("même si", "mais", "cependant")
-            sub_clauses = re.split(
-                r",?\s+\b(?:m[eê]me\s+si|bien\s+que|mais|cependant|pourtant|toutefois|although|however|but)\b\s+",
-                core,
-                flags=re.I,
-            )
+            # Découper en sous-clauses typées (`PRINCIPALE | CONCEDEE | POST_BUT`) pour portée stricte de négation !
+            sub_clauses = _split_subclauses_with_roles(core)
             last_agent = ""
-            for cl in sub_clauses:
+            for cl, cl_role in sub_clauses:
                 cl = cl.strip(" ,;.")
                 if not cl:
                     continue
+                # Résolution de coréférence simple sur phrases 2..N (it/he/she/they/the series -> sujet phrase 1)
+                res_cl = cl
+                if p_idx >= 1 and main_topic and norm_ascii(main_topic) not in norm_ascii(cl):
+                    if _ANAPH_SUBJ_PAT.search(cl):
+                        res_cl = f"{main_topic} : {cl}"
                 low_cl = norm_ascii(cl)
 
                 # --- 3. Détection de NÉGATION PARTIELLE SUR QUANTIFICATEUR UNIVERSEL ---
@@ -599,6 +694,9 @@ class CompilateurFramesISA:
                     source=cur_source,
                     strate=strate,
                     raw_clause=cl,
+                    resolved_clause=res_cl,
+                    clause_role=cl_role,
+                    phrase_idx=p_idx,
                     karttunen_sig=ksig,
                     aspect_op=("CESSER" if has_cess else None),
                     valeurs_numeriques=nums,

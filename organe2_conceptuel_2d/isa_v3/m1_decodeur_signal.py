@@ -386,10 +386,10 @@ class DecodeurSignalBrut:
             invariants.append(m.group(0))
 
         # Garde de langue : ne JAMAIS appliquer les homophones/phonétique français sur un texte anglais !
-        ws_lang = set(re.findall(r"[a-z]{2,}", norm_ascii(raw)))
-        en_hits = len(ws_lang & {"the", "of", "is", "are", "was", "were", "that", "with", "from", "this", "which", "does", "did", "have", "has", "been", "their", "they", "would", "could"})
-        fr_hits = len(ws_lang & {"le", "la", "les", "des", "une", "est", "sont", "dans", "pour", "avec", "que", "qui", "pas", "mais", "ces", "sa", "son", "selon", "plus"})
-        if en_hits >= 2 and en_hits > fr_hits:
+        ws_lang = set(re.findall(r"[a-z]{1,}", norm_ascii(raw)))
+        en_hits = len(ws_lang & {"the", "of", "is", "are", "was", "were", "that", "with", "from", "this", "which", "does", "did", "do", "have", "has", "been", "their", "they", "would", "could", "can", "not", "an", "in", "on", "to", "for", "by"})
+        fr_hits = len(ws_lang & {"le", "la", "les", "des", "une", "est", "sont", "dans", "pour", "avec", "que", "qui", "pas", "mais", "ces", "sa", "son", "selon", "plus", "du", "au", "aux", "chez", "peut"})
+        if (en_hits >= 2 and en_hits > fr_hits) or (en_hits >= 1 and fr_hits == 0 and bool(re.match(r"^(?:is|are|was|were|do|does|did|can|could|has|have|will|would|the|a|an)\b", norm_ascii(raw)))):
             return ResultatDecodage(
                 texte_brut=raw,
                 texte_normalise=raw,
