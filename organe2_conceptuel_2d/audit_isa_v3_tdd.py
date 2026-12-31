@@ -224,8 +224,46 @@ def main() -> int:
         p_ok = m6.enregistrer_patch("TIROIR_1_SURFACE", {"forme_sale": "blablaocr", "forme_propre": "règlement"}, "OCR test")
         check("M6 Anti-par-cœur (refuse Q/R) + Patch Tiroir 1 actif live", refused_qa and "règlement" in m1.decoder("blablaocr").texte_normalise and p_ok.tiroir == "TIROIR_1_SURFACE")
 
+    # ==================================================================
+    # TESTS UNITAIRES GÉNÉRAUX DES 4 PATCHES TIROIRS 1-4 + VERROUS ANTI-FN
+    # ==================================================================
+    # Patch 1 : VALEUR_EXCLUSIVE sur slots fonctionnels (année, quantité, rang, capitale) + Anti-FN multi-valué !
+    r_yr = m4.verifier_sur_texte("The film Horizon was released in 2016 to critical acclaim.", "Was the film Horizon released in 2018?")
+    r_cnt = m4.verifier_sur_texte("The television series consists of 3 seasons aired between 2012 and 2015.", "Does the series have 4 seasons?")
+    r_ord = m4.verifier_sur_texte("Canada is the second largest country in the world by total area.", "Is Canada the first largest country in the world?")
+    r_cap = m4.verifier_sur_texte("Ottawa is the capital of Canada.", "Is Toronto the capital of Canada?")
+    r_mv_antifn = m4.verifier_sur_texte("The movie stars Alice Morgan and Bob Grant as detectives.", "Does Alice Morgan appear in the movie?")
+    check("Patch 1A : VALEUR_EXCLUSIVE année ponctuelle (2016 != 2018) -> VERIF_REFUTE", r_yr.statut == "VERIF_REFUTE", r_yr.reponse)
+    check("Patch 1B : VALEUR_EXCLUSIVE quantité totale (3 != 4 seasons) -> VERIF_REFUTE", r_cnt.statut == "VERIF_REFUTE", r_cnt.reponse)
+    check("Patch 1C : VALEUR_EXCLUSIVE rang ordinal (second != first) -> VERIF_REFUTE", r_ord.statut == "VERIF_REFUTE", r_ord.reponse)
+    check("Patch 1D : VALEUR_EXCLUSIVE capitale unique (Ottawa != Toronto) -> VERIF_REFUTE", r_cap.statut == "VERIF_REFUTE", r_cap.reponse)
+    check("Patch 1E (Anti-FN) : Slot multi-valué (casting 'appear') NE réfute PAS", r_mv_antifn.statut == "VERIF_CONFIRME", r_mv_antifn.statut)
+
+    # Patch 2 : Aspectuel CESSER (t_apres=-1) vs présent + Anti-FN si question au passé !
+    r_cess1 = m4.verifier_sur_texte("The drama series aired from 2008 and ended in 2014 after six seasons.", "Is the drama series still on the air?")
+    r_cess2 = m4.verifier_sur_texte("The band disbanded in 2019 after touring Europe.", "Is the band still active today?")
+    r_cess_antifn = m4.verifier_sur_texte("The television series was cancelled in 2014 after low ratings.", "Was the television series cancelled in 2014?")
+    check("Patch 2A : CESSER ('ended in 2014') vs présent ('still on the air') -> VERIF_REFUTE", r_cess1.statut == "VERIF_REFUTE", r_cess1.reponse)
+    check("Patch 2B : CESSER ('disbanded') vs présent ('still active') -> VERIF_REFUTE", r_cess2.statut == "VERIF_REFUTE", r_cess2.reponse)
+    check("Patch 2C (Anti-FN) : Question confirmant l'arrêt passé -> VERIF_CONFIRME", r_cess_antifn.statut == "VERIF_CONFIRME", r_cess_antifn.statut)
+
+    # Patch 3 : Partitions fermées INCOMPATIBLE (OR) + non-collision PARTIE_DE !
+    r_geo1 = m4.verifier_sur_texte("The headquarters of the factory are located in Germany.", "Are the headquarters of the factory located in France?")
+    r_geo_part = m3.sont_incompatibles_or("california", "united states")
+    r_ont = m4.verifier_sur_texte("Atlantis is a fictional island mentioned in Plato's dialogues.", "Is Atlantis a real historical island?")
+    r_tax = m4.verifier_sur_texte("A whale is a marine mammal that breathes air.", "Is a whale a fish?")
+    check("Patch 3A : Partition PAYS (Germany ⊥ France) -> VERIF_REFUTE & PARTIE_DE (California ⊂ US) non-conflit", r_geo1.statut == "VERIF_REFUTE" and r_geo_part is None, f"geo={r_geo1.statut} part={r_geo_part}")
+    check("Patch 3B : Partition ONTOLOGIE (fictional ⊥ real) & TAXONOMIE (mammal ⊥ fish) -> VERIF_REFUTE", r_ont.statut == "VERIF_REFUTE" and r_tax.statut == "VERIF_REFUTE", f"ont={r_ont.statut} tax={r_tax.statut}")
+
+    # Patch 4 : Négation morphologique EN + Verrou anti-FN obligatoire sur "not only ... but also" & "not just" !
+    r_morph = m4.verifier_sur_texte("Temporary residents are ineligible for the municipal grant.", "Are temporary residents eligible for the municipal grant?")
+    r_notonly = m4.verifier_sur_texte("The vaccine not only reduces symptoms, but also prevents transmission.", "Does the vaccine reduce symptoms?")
+    r_notjust = m4.verifier_sur_texte("The treaty is not just a trade agreement, it also covers defense.", "Is the treaty a trade agreement?")
+    check("Patch 4A : Négation morphologique EN (ineligible vs eligible) -> VERIF_REFUTE", r_morph.statut == "VERIF_REFUTE", r_morph.reponse)
+    check("Patch 4B (Anti-FN critique) : 'not only ... but also' & 'not just' NE renversent JAMAIS la polarité", r_notonly.statut == "VERIF_CONFIRME" and r_notjust.statut == "VERIF_CONFIRME", f"not_only={r_notonly.statut} not_just={r_notjust.statut}")
+
     print("=" * 84)
-    print(f"RÉSULTAT SUITE TDD JOUR 1 (ISA V3 · 5 CAS-TORTURE + MATRICES) : {passed}/{total} PASS (0 token)")
+    print(f"RÉSULTAT SUITE TDD JOUR 1 (ISA V3 · 5 CAS-TORTURE + MATRICES + 4 PATCHES) : {passed}/{total} PASS (0 token)")
     print("=" * 84)
     return 0 if passed == total else 1
 

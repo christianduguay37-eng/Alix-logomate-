@@ -385,6 +385,19 @@ class DecodeurSignalBrut:
         for m in re.finditer(r"\b\d+(?:[.,]\d+)?\s*(?:%|h\b|heures?|°c|km/h|\$|euros?|jours?|semaines?|mois|ans?)\b", raw, re.I):
             invariants.append(m.group(0))
 
+        # Garde de langue : ne JAMAIS appliquer les homophones/phonétique français sur un texte anglais !
+        ws_lang = set(re.findall(r"[a-z]{2,}", norm_ascii(raw)))
+        en_hits = len(ws_lang & {"the", "of", "is", "are", "was", "were", "that", "with", "from", "this", "which", "does", "did", "have", "has", "been", "their", "they", "would", "could"})
+        fr_hits = len(ws_lang & {"le", "la", "les", "des", "une", "est", "sont", "dans", "pour", "avec", "que", "qui", "pas", "mais", "ces", "sa", "son", "selon", "plus"})
+        if en_hits >= 2 and en_hits > fr_hits:
+            return ResultatDecodage(
+                texte_brut=raw,
+                texte_normalise=raw,
+                corrections=corrections,
+                ambiguite_signalee=ambiguites,
+                invariants_preserves=invariants,
+            )
+
         # 2. Micro-pass préliminaire bi-mots d'homophones ("on sens" -> "on s'en", "sa fait" -> "ça fait")
         work = raw
         if re.search(r"\bon\s+sens\b", work, re.I):

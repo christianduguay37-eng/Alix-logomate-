@@ -32,6 +32,7 @@ from .m2_isa_frames import (
     FrameISA,
     ProjectionVerite,
     ResultatCompilationISA,
+    has_effective_negation,
 )
 from .m3_graphe_type import AreteTypee, GrapheTypeISA, _canon
 
@@ -84,6 +85,232 @@ def _extract_hour(txt: str) -> Optional[float]:
     h = float(m.group(1))
     mins = float(m.group(2)) / 60.0 if m.group(2) else 0.0
     return h + mins
+
+
+_NUM_WORDS_EN_FR: Dict[str, int] = {
+    "zero": 0, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5, "six": 6, "seven": 7,
+    "eight": 8, "nine": 9, "ten": 10, "eleven": 11, "twelve": 12, "thirteen": 13, "fourteen": 14,
+    "fifteen": 15, "sixteen": 16, "seventeen": 17, "eighteen": 18, "nineteen": 19, "twenty": 20,
+    "un": 1, "une": 1, "deux": 2, "trois": 3, "quatre": 4, "cinq": 5, "six": 6, "sept": 7,
+    "huit": 8, "neuf": 9, "dix": 10, "onze": 11, "douze": 12,
+}
+
+# Verrou anti-FN : slots multi-valués où VALEUR_EXCLUSIVE ne doit JAMAIS s'appliquer
+_MULTIVALUED_SLOT_PAT = re.compile(
+    r"\b(?:star|starring|cast|actor|actress|appear|appeared|play|played|member|members|include|includes|"
+    r"including|contain|contains|ingredient|ingredients|genre|genres|language|languages|one\s+of|among|"
+    r"both|ever|any|at\s+least|more\s+than|over|under|less\s+than|fewer\s+than|up\s+to|border|borders|"
+    r"neighbor|neighbors|between|vs|against|co-written|co-created|also)\b",
+    re.IGNORECASE,
+)
+
+# Prédicats fonctionnels à année ponctuelle unique
+_PUNCTUAL_YEAR_EVENT_PAT = re.compile(
+    r"\b(released|release|came\s+out|premiered|premiere|founded|created|born|died|built|opened|closed|"
+    r"ended|started|published|established|aired|invented|discovered|signed|enacted|sorti|fond[eé]|n[eé]|mort)\b",
+    re.IGNORECASE,
+)
+
+# Unités de quantité totale fonctionnelle
+_COUNT_UNIT_PAT = re.compile(
+    r"\b(\d+|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|twenty|"
+    r"un|une|deux|trois|quatre|cinq|six|sept|huit|neuf|dix|douze)\s+"
+    r"(seasons?|episodes?|books?|movies?|films?|novels?|parts?|volumes?|chapters?|states?|provinces?|"
+    r"continents?|players?|legs?|hearts?|moons?|planets?|rings?|stripes?|albums?|sequels?|books?|saisons?|[eé]pisodes?|livres?)\b",
+    re.IGNORECASE,
+)
+
+# Rangs ordinaux mutuellement exclusifs (normalisés)
+_ORDINAL_RANK_GROUPS: Tuple[Dict[str, str], ...] = (
+    {
+        "first": "1", "1st": "1", "premier": "1", "premiere": "1",
+        "second": "2", "2nd": "2", "deuxieme": "2",
+        "third": "3", "3rd": "3", "troisieme": "3",
+        "fourth": "4", "4th": "4", "quatrieme": "4",
+        "fifth": "5", "5th": "5", "cinquieme": "5",
+        "sixth": "6", "6th": "6", "seventh": "7", "7th": "7",
+        "eighth": "8", "8th": "8", "ninth": "9", "9th": "9", "tenth": "10", "10th": "10",
+    },
+)
+
+# Faux préfixes négatifs morphologiques anglais (verrou anti-FN)
+_FALSE_MORPH_WORDS: Set[str] = {
+    "include", "included", "includes", "including", "increase", "increased", "increases", "inside",
+    "instead", "industry", "industrial", "index", "input", "interest", "interested", "interesting",
+    "initial", "initially", "international", "internet", "income", "indeed", "indicate", "individual",
+    "under", "until", "unit", "units", "union", "united", "universe", "university", "unique", "unless",
+    "district", "distance", "discuss", "display", "distribute", "discover", "discovered", "disease",
+    "important", "improve", "improved", "image", "imagine", "impact", "imperial", "implement",
+    "island", "issue", "iron", "ireland", "nonetheless", "inflation", "influence", "inform", "information",
+}
+
+
+def _parse_int_word(w: str) -> Optional[int]:
+    wl = norm_ascii(w)
+    if wl in _NUM_WORDS_EN_FR:
+        return _NUM_WORDS_EN_FR[wl]
+    if wl.isdigit():
+        return int(wl)
+    return None
+
+
+def _norm_unit(u: str) -> str:
+    ul = norm_ascii(u)
+    return ul[:-1] if len(ul) > 3 and ul.endswith("s") else ul
+
+
+def _detect_morph_negation_flip(clause_txt: str, q_txt: str) -> Optional[str]:
+    """Détecte une négation morphologique EN (`un-/in-/im-/il-/ir-/non-/dis-` + racine dans Q, ou inverse)."""
+    c_words = set(re.findall(r"[a-z]{4,}", norm_ascii(clause_txt)))
+    q_words = set(re.findall(r"[a-z]{4,}", norm_ascii(q_txt)))
+    for pref in ("un", "in", "im", "il", "ir", "non", "dis"):
+        for w in c_words:
+            if w in _FALSE_MORPH_WORDS or not w.startswith(pref):
+                continue
+            root = w[len(pref):]
+            if len(root) >= 4 and root in q_words and w not in q_words:
+                return f"{w} vs {root}"
+        for w in q_words:
+            if w in _FALSE_MORPH_WORDS or not w.startswith(pref):
+                continue
+            root = w[len(pref):]
+            if len(root) >= 4 and root in c_words and w not in c_words:
+                return f"{root} vs {w}"
+    return None
+
+
+def _extract_ngrams_1_2(txt: str) -> Set[str]:
+    ws = re.findall(r"[a-z][a-z'-]*", norm_ascii(txt))
+    out: Set[str] = set(ws)
+    for i in range(len(ws) - 1):
+        out.add(f"{ws[i]} {ws[i+1]}")
+    return out
+
+
+def _check_present_vs_ceased(best_fr: FrameISA, question_clean: str) -> Optional[str]:
+    """Patch #2 : Question au présent actuel vs clause projetant CESSER (`t_apres = -1`)."""
+    if best_fr.aspect_op != "CESSER":
+        return None
+    q_low = norm_ascii(question_clean)
+    # 1. La question doit être au présent (jamais au passé ou sur l'historique)
+    if not re.match(r"^(?:is|are|does|do|can|est-ce\s+que|est-il|est-elle|sont-ils)\b", q_low):
+        return None
+    if re.search(r"\b(?:was|were|did|ever|previously|formerly|used\s+to|originally|history|back\s+in|in\s+19\d\d|in\s+20[01]\d)\b", q_low):
+        return None
+    # 2. Anti-FN : si la question demande ELLE-MÊME si c'est fini/annulé/mort ("Is X cancelled/dead/defunct?"), NE PAS inverser !
+    if re.search(r"\b(?:cancelled|canceled|ended|dead|died|deceased|defunct|disbanded|retired|abolished|repealed|closed|extinct|former|over|demolished|annule|mort|ferme)\b", q_low):
+        return None
+    # 3. Déclencher sur marqueur de persistance présent OU question d'état courant ("is X still...", "does X exist...", "is X on the air", "is X alive/open/legal")
+    if re.search(r"\b(?:still|currently|today|now|alive|on\s+the\s+air|exist|exists|open|active|legal|in\s+business|running|together|married|playing|toujours|encore|actuellement|en\s+vigueur)\b", q_low) or re.match(
+        r"^(?:is|are|does)\s+[a-z0-9' -]{2,35}\s+(?:a|an|the|in|on|at|still|legal|allowed|open|available|active)\b", q_low
+    ):
+        return f"CESSER(t_apres=-1) dans « {best_fr.raw_clause[:95]} » contredit la question au présent"
+    return None
+
+
+def _check_functional_value_contrast(
+    passage_raw: str,
+    best_fr: FrameISA,
+    question_raw: str,
+    graphe: GrapheTypeISA,
+) -> Optional[str]:
+    """Patch #1 (Tiroir 4) : Contraste de valeur sur slots FONCTIONNELS uniquement (jamais sur slots multi-valués !)."""
+    q_low = norm_ascii(question_raw)
+    p_low = norm_ascii(passage_raw)
+    f_low = norm_ascii(best_fr.raw_clause)
+
+    # VERROU ANTI-FN OBLIGATOIRE : bloquer les slots multi-valués et les questions à seuil ouvert ("at least", "more than")
+    if _MULTIVALUED_SLOT_PAT.search(q_low):
+        return None
+
+    # A. Slot fonctionnel ANNÉE PONCTUELLE (ex. "Was X released in 2018?" vs "released in 2016")
+    q_years = re.findall(r"\b(1[5-9]\d{2}|20\d{2})\b", q_low)
+    if q_years and _PUNCTUAL_YEAR_EVENT_PAT.search(q_low):
+        p_years_all = set(re.findall(r"\b(1[5-9]\d{2}|20\d{2})\b", p_low))
+        if p_years_all and not any(y in p_years_all for y in q_years):
+            # Confirmer que le passage mentionne bien une année différente sur une clause proche
+            f_years = re.findall(r"\b(1[5-9]\d{2}|20\d{2})\b", f_low)
+            p_y = f_years[0] if f_years else sorted(p_years_all)[0]
+            return f"VALEUR_EXCLUSIVE(année) : passage={p_y} != question={q_years[0]}"
+
+    # B. Slot fonctionnel QUANTITÉ TOTALE (ex. "Does X have 4 seasons?" vs "3 seasons")
+    q_counts = _COUNT_UNIT_PAT.findall(q_low)
+    if q_counts:
+        p_counts = _COUNT_UNIT_PAT.findall(p_low)
+        for qn_s, qu_s in q_counts:
+            qn = _parse_int_word(qn_s)
+            qu = _norm_unit(qu_s)
+            if qn is None:
+                continue
+            same_unit_p = [_parse_int_word(pn_s) for pn_s, pu_s in p_counts if _norm_unit(pu_s) == qu and _parse_int_word(pn_s) is not None]
+            if same_unit_p and qn not in same_unit_p:
+                # Vérifier que le texte ne dit pas "at least / over / more than" avant cette quantité
+                if not re.search(r"\b(?:at\s+least|over|more\s+than|at\s+most|nearly|around|about)\s+" + re.escape(str(same_unit_p[0])), p_low):
+                    return f"VALEUR_EXCLUSIVE(quantité {qu}) : passage={same_unit_p[0]} != question={qn}"
+
+    # C. Slot fonctionnel RANG ORDINAL UNIQUE (ex. "Is X the first/largest?" vs "X is the second largest / third")
+    for ord_map in _ORDINAL_RANK_GROUPS:
+        q_ords = {ord_map[w] for w in re.findall(r"\b[a-z0-9]+\b", q_low) if w in ord_map}
+        f_ords = {ord_map[w] for w in re.findall(r"\b[a-z0-9]+\b", f_low) if w in ord_map}
+        if q_ords and f_ords and not (q_ords & f_ords):
+            # Anti-FN : ne pas réfuter si le rang demandé apparaît ailleurs dans le passage (ex. "first ... second ...")
+            p_ords_all = {ord_map[w] for w in re.findall(r"\b[a-z0-9]+\b", p_low) if w in ord_map}
+            if not (q_ords & p_ords_all):
+                return f"VALEUR_EXCLUSIVE(rang ordinal) : passage={sorted(f_ords)} != question={sorted(q_ords)}"
+
+    # D. Slot fonctionnel CAPITALE UNIQUE ("is <X> the capital of <Y>?" — insensible à la casse pour questions minuscules !)
+    m_cap_q = re.search(r"\bis\s+([a-z][a-z' -]{2,28}?)\s+the\s+capital\s+of\s+([a-z][a-z' -]{2,28})", q_low)
+    if m_cap_q:
+        city_q = m_cap_q.group(1).strip()
+        if city_q not in _STOP_MATCH and city_q not in p_low and re.search(r"\bcapital\b", p_low):
+            return f"VALEUR_EXCLUSIVE(capitale unique) : '{city_q}' absent comme capitale dans le passage"
+
+    # E. Slot fonctionnel CRÉATEUR / AUTEUR UNIQUE ("was X written/directed/created/invented by Y?" — insensible à la casse)
+    m_cr_q = re.search(r"\b(?:written|directed|created|invented|composed|painted)\s+by\s+([a-z][a-z'. -]{2,32})", q_low)
+    if m_cr_q:
+        creator_q = m_cr_q.group(1).strip(" ?.")
+        words_cr = [w for w in creator_q.split() if len(w) >= 3 and w not in _STOP_MATCH]
+        last_name = words_cr[-1] if words_cr else ""
+        if last_name and last_name not in p_low and re.search(r"\b(?:written|directed|created|invented|composed|painted)\s+by\b", p_low):
+            return f"VALEUR_EXCLUSIVE(créateur unique) : '{creator_q}' absent du passage"
+
+    return None
+
+
+def _check_partition_incompatibility(
+    passage_raw: str,
+    best_fr: FrameISA,
+    question_raw: str,
+    graphe: GrapheTypeISA,
+) -> Optional[str]:
+    """Patch #3 (Tiroir 3) : Collision sur partition fermée disjointe OR (avec verrous anti-FN)."""
+    q_low = norm_ascii(question_raw)
+    p_low = norm_ascii(passage_raw)
+    if _MULTIVALUED_SLOT_PAT.search(q_low):
+        return None
+    # Anti-FN "based on a true story" / "inspired by real events"
+    if re.search(r"\b(?:based\s+on|inspired\s+by)\b", q_low):
+        return None
+
+    q_terms = _extract_ngrams_1_2(question_raw)
+    f_terms = _extract_ngrams_1_2(best_fr.raw_clause)
+    p_terms = _extract_ngrams_1_2(passage_raw)
+
+    q_part = [t for t in q_terms if t in graphe._partitions_or]
+    f_part = [t for t in f_terms if t in graphe._partitions_or]
+    if not q_part or not f_part:
+        return None
+
+    for tq in q_part:
+        # Verrou anti-FN : si le terme de la question (ou un équivalent OR) apparaît DÉJÀ dans le passage, pas de substitution simple !
+        eq_q = graphe.classe_equivalence(tq, or_uniquement=True)
+        if any(e in p_terms for e in eq_q):
+            continue
+        for tp in f_part:
+            part_hit = graphe.sont_incompatibles_or(tp, tq)
+            if part_hit is not None:
+                return f"{part_hit} ({tp} ⊥ {tq})"
+    return None
 
 
 def _extract_hour_threshold(txt: str) -> Optional[Tuple[str, float]]:
@@ -439,10 +666,56 @@ class PlanificateurDAG:
                     confiance=round(min(0.98, sc), 2),
                 )
 
-        # 2. Détection fine de polarité / négation / quantificateur descendant / antonymie lexicale (FR + EN)
+        # 2. Patch #2 — Aspectuel CESSER (t_apres = -1) vs question au présent actuel
+        cess_hit = _check_present_vs_ceased(best_fr, q_clean)
+        if cess_hit is not None:
+            trace.append(f"M2/M4 Aspectuel : {cess_hit}")
+            return ResultatPlanDAG(
+                operateur="VERIF",
+                statut="VERIF_REFUTE",
+                reponse=f"Non (état révolu — CESSER t_apres=-1) : « {best_fr.raw_clause} ».",
+                chaine_preuve=trace,
+                trust_chaine="OR",
+                t_avant=+1,
+                t_apres=-1,
+                confiance=round(min(0.96, sc + 0.15), 2),
+            )
+
+        # 3. Patch #1 — Contraste de valeur sur slots FONCTIONNELS uniquement (VALEUR_EXCLUSIVE + anti-FN multi-valué)
+        val_hit = _check_functional_value_contrast(t_clean, best_fr, q_clean, self.graphe)
+        if val_hit is not None:
+            trace.append(f"M4 {val_hit}")
+            return ResultatPlanDAG(
+                operateur="VERIF",
+                statut="VERIF_REFUTE",
+                reponse=f"Non ({val_hit}) : « {best_fr.raw_clause} ».",
+                chaine_preuve=trace,
+                trust_chaine="OR",
+                confiance=round(min(0.96, sc + 0.15), 2),
+            )
+
+        # 4. Patch #3 — Collision sur partition fermée disjointe INCOMPATIBLE (OR uniquement)
+        part_hit = _check_partition_incompatibility(t_clean, best_fr, q_clean, self.graphe)
+        if part_hit is not None:
+            trace.append(f"M3 {part_hit}")
+            return ResultatPlanDAG(
+                operateur="VERIF",
+                statut="VERIF_REFUTE",
+                reponse=f"Non ({part_hit}) : « {best_fr.raw_clause} ».",
+                chaine_preuve=trace,
+                trust_chaine="OR",
+                confiance=round(min(0.96, sc + 0.15), 2),
+            )
+
+        # 5. Détection fine de polarité / négation (masquée 'not only / not just') / morphologie EN / antonymie OR
         q_pol = q_frame.polarite if q_frame else +1
         q_desc = bool(q_frame and q_frame.quantif == "DESCENDANT")
         f_desc = (best_fr.quantif == "DESCENDANT")
+
+        # Négation morphologique EN (`un-/in-/im-/il-/ir-/non-/dis-` quand la racine est dans la question)
+        morph_hit = _detect_morph_negation_flip(best_fr.raw_clause, q_clean)
+        if morph_hit is not None:
+            trace.append(f"M4 Négation morphologique EN : {morph_hit}")
 
         # Vérifier antonymie lexicale OR entre les mots de contenu du frame et de la question
         lex_ant = False
@@ -459,16 +732,24 @@ class PlanificateurDAG:
         # Exclusivité ("only / solely / seul / uniquement") : si la question mentionne une entité hors du frame exclusif -> REFUTE
         excl_flip = False
         if re.search(r"\b(?:only|solely|exclusively|seul|seule|uniquement|seulement)\b", norm_ascii(best_fr.raw_clause)):
-            # Repérer un nom propre / chiffre de la question absent du passage
             q_caps = {norm_ascii(m.group(1)) for m in re.finditer(r"(?<!^)\b([A-Z][a-z]{3,})\b", question_brute)}
             if any(c not in norm_ascii(texte_brut) for c in q_caps):
                 excl_flip = True
                 trace.append("Exclusivité contredite (entité absente du périmètre exclusif)")
 
-        # Négation / incompatibilité de polarité
+        # Restrictifs "instead of <X>" / "rather than <X>" / "unlike <X>" / "except <X>" / "without <X>"
+        restr_flip = False
+        m_restr = re.search(r"\b(?:instead\s+of|rather\s+than|unlike|except(?:\s+for)?)\s+([a-z0-9' -]{2,35})", norm_ascii(best_fr.raw_clause))
+        if m_restr:
+            excl_toks = _toks_clean(m_restr.group(1))
+            if excl_toks and (excl_toks & q_toks) and not re.search(r"\b(?:instead|rather|unlike|except)\b", q_low):
+                restr_flip = True
+                trace.append(f"Opérateur restrictif EN contredit : {m_restr.group(0)}")
+
+        # Négation / incompatibilité de polarité (respecte le verrou anti-FN 'not only / not just' déjà dans M2)
         pol_conflict = (best_fr.polarite < 0 and q_pol > 0) or (best_fr.polarite > 0 and q_pol < 0)
-        monotone_flip = (f_desc != q_desc) and bool(re.search(r"\b(?:no|not|never|aucun|jamais|rarely|rarement|none)\b", norm_ascii(best_fr.raw_clause)))
-        is_refuted = pol_conflict ^ lex_ant or excl_flip or monotone_flip
+        monotone_flip = (f_desc != q_desc) and has_effective_negation(best_fr.raw_clause)
+        is_refuted = (pol_conflict ^ lex_ant) or (morph_hit is not None) or excl_flip or restr_flip or monotone_flip
 
         if is_refuted:
             return ResultatPlanDAG(

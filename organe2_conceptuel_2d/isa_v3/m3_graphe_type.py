@@ -110,8 +110,66 @@ class GrapheTypeISA:
         self._canon_label: Dict[str, str] = {}
         self._attributs: Dict[str, Dict[str, Tuple[object, str]]] = collections.defaultdict(dict)
         self._seen: Set[Tuple[str, str, str, str]] = set()
+        # Partitions fermées disjointes OR (Tiroir 3) : membre_canon -> {nom_partition: classe_id}
+        self._partitions_or: Dict[str, Dict[str, str]] = collections.defaultdict(dict)
         if charger_socle_or:
             self._charger_socle_semantique_or()
+            self._charger_partitions_incompatibles_or()
+
+    def ajouter_partition_disjointe(self, nom_partition: str, classes: Dict[str, Tuple[str, ...]]) -> None:
+        """Enregistre une partition fermée OR : deux membres de classes distinctes sont INCOMPATIBLE (OR)."""
+        for cls_id, aliases in classes.items():
+            anchor = _canon(aliases[0])
+            for al in aliases:
+                ka = _canon(al)
+                if not ka:
+                    continue
+                self._partitions_or[ka][nom_partition] = cls_id
+                self._canon_label.setdefault(ka, al)
+                if ka != anchor:
+                    self.ajouter_arete(anchor, "EQUIVALENT", ka, tier="OR")
+
+    def ont_lien_partie_de(self, a: str, b: str, or_uniquement: bool = True) -> bool:
+        """Vérifie en <= 3 sauts si A PARTIE_DE B ou B PARTIE_DE A (évite les faux conflits géographiques)."""
+        ka, kb = _canon(a), _canon(b)
+        if ka == kb:
+            return True
+        for start, target in ((ka, kb), (kb, ka)):
+            frontier = [start]
+            visited = {start}
+            for _ in range(3):
+                nxt = []
+                for cur in frontier:
+                    for e in self.voisins(cur, "PARTIE_DE", or_uniquement=or_uniquement):
+                        if e.dst == target:
+                            return True
+                        if e.dst not in visited:
+                            visited.add(e.dst)
+                            nxt.append(e.dst)
+                frontier = nxt
+                if not frontier:
+                    break
+        return False
+
+    def sont_incompatibles_or(self, a: str, b: str) -> Optional[str]:
+        """Retourne le nom de la partition OR (ou 'INCOMPATIBLE_OR') si A != B sont mutuellement exclusifs."""
+        ka, kb = _canon(a), _canon(b)
+        if not ka or not kb or ka == kb:
+            return None
+        if self.sont_equivalents(ka, kb, or_uniquement=True) or self.ont_lien_partie_de(ka, kb, or_uniquement=True):
+            return None
+        # 1. Arête INCOMPATIBLE(OR) explicite
+        for e in self.voisins(ka, "INCOMPATIBLE", or_uniquement=True):
+            if e.dst == kb:
+                return "INCOMPATIBLE_DIRECT_OR"
+        # 2. Partitions disjointes fermées OR (O(1))
+        pa = self._partitions_or.get(ka)
+        pb = self._partitions_or.get(kb)
+        if pa and pb:
+            for part_name in (pa.keys() & pb.keys()):
+                if pa[part_name] != pb[part_name]:
+                    return f"PARTITION_{part_name}"
+        return None
 
     def ajouter_arete(
         self,
@@ -344,8 +402,175 @@ class GrapheTypeISA:
             ("quebec", "canada"),
             ("ontario", "canada"),
             ("paris", "france"),
+            ("england", "united kingdom"),
+            ("scotland", "united kingdom"),
+            ("wales", "united kingdom"),
+            ("northern ireland", "united kingdom"),
+            ("london", "united kingdom"),
+            ("new york", "united states"),
+            ("california", "united states"),
+            ("texas", "united states"),
+            ("florida", "united states"),
+            ("alaska", "united states"),
+            ("hawaii", "united states"),
+            ("washington", "united states"),
+            ("toronto", "canada"),
+            ("tokyo", "japan"),
+            ("berlin", "germany"),
+            ("rome", "italy"),
+            ("madrid", "spain"),
+            ("beijing", "china"),
+            ("moscow", "russia"),
+            ("sydney", "australia"),
+            ("united states", "north america"),
+            ("canada", "north america"),
+            ("mexico", "north america"),
+            ("france", "europe"),
+            ("germany", "europe"),
+            ("italy", "europe"),
+            ("spain", "europe"),
+            ("united kingdom", "europe"),
+            ("china", "asia"),
+            ("japan", "asia"),
+            ("india", "asia"),
+            ("brazil", "south america"),
+            ("argentina", "south america"),
+            ("egypt", "africa"),
+            ("nigeria", "africa"),
+            ("south africa", "africa"),
+            ("australia", "oceania"),
+            ("new zealand", "oceania"),
         ):
             self.ajouter_arete(sub, "PARTIE_DE", sup, tier="OR")
+
+    def _charger_partitions_incompatibles_or(self) -> None:
+        """Tiroir 3 : 4 familles de partitions fermées disjointes OR (A != B => INCOMPATIBLE)."""
+        # 1A. Pays souverains disjoints (FR/EN unifiés par classe)
+        pays = {
+            "US": ("united states", "usa", "etats-unis", "america"),
+            "CA": ("canada",),
+            "MX": ("mexico", "mexique"),
+            "UK": ("united kingdom", "britain", "royaume-uni"),
+            "FR": ("france",),
+            "DE": ("germany", "allemagne"),
+            "IT": ("italy", "italie"),
+            "ES": ("spain", "espagne"),
+            "PT": ("portugal",),
+            "NL": ("netherlands", "holland", "pays-bas"),
+            "BE": ("belgium", "belgique"),
+            "CH": ("switzerland", "suisse"),
+            "AT": ("austria", "autriche"),
+            "SE": ("sweden", "suede"),
+            "NO": ("norway", "norvege"),
+            "DK": ("denmark", "danemark"),
+            "FI": ("finland", "finlande"),
+            "IE": ("ireland", "irlande"),
+            "PL": ("poland", "pologne"),
+            "GR": ("greece", "grece"),
+            "RU": ("russia", "russie"),
+            "UA": ("ukraine",),
+            "TR": ("turkey", "turquie"),
+            "CN": ("china", "chine"),
+            "JP": ("japan", "japon"),
+            "KR": ("south korea", "coree du sud"),
+            "KP": ("north korea", "coree du nord"),
+            "IN": ("india", "inde"),
+            "PK": ("pakistan",),
+            "VN": ("vietnam",),
+            "TH": ("thailand", "thailande"),
+            "ID": ("indonesia", "indonesie"),
+            "PH": ("philippines",),
+            "AU": ("australia", "australie"),
+            "NZ": ("new zealand", "nouvelle-zelande"),
+            "BR": ("brazil", "bresil"),
+            "AR": ("argentina", "argentine"),
+            "CL": ("chile", "chili"),
+            "CO": ("colombia", "colombie"),
+            "PE": ("peru", "perou"),
+            "CU": ("cuba",),
+            "EG": ("egypt", "egypte"),
+            "ZA": ("south africa", "afrique du sud"),
+            "NG": ("nigeria",),
+            "KE": ("kenya",),
+            "IL": ("israel",),
+            "IR": ("iran",),
+            "SA": ("saudi arabia", "arabie saoudite"),
+            "IS": ("iceland", "islande"),
+        }
+        self.ajouter_partition_disjointe("PAYS", pays)
+
+        # 1B. États US disjoints (tous PARTIE_DE united states)
+        us_states = [
+            "alabama", "alaska", "arizona", "arkansas", "california", "colorado", "connecticut",
+            "delaware", "florida", "georgia", "hawaii", "idaho", "illinois", "indiana", "iowa",
+            "kansas", "kentucky", "louisiana", "maine", "maryland", "massachusetts", "michigan",
+            "minnesota", "mississippi", "missouri", "montana", "nebraska", "nevada", "new hampshire",
+            "new jersey", "new mexico", "new york", "north carolina", "north dakota", "ohio",
+            "oklahoma", "oregon", "pennsylvania", "rhode island", "south carolina", "south dakota",
+            "tennessee", "texas", "utah", "vermont", "virginia", "washington", "west virginia",
+            "wisconsin", "wyoming",
+        ]
+        self.ajouter_partition_disjointe("ETATS_US", {s.upper(): (s,) for s in us_states})
+        for st in us_states:
+            self.ajouter_arete(st, "PARTIE_DE", "united states", tier="OR")
+
+        # 1C. Continents disjoints
+        self.ajouter_partition_disjointe("CONTINENTS", {
+            "AF": ("africa", "afrique"),
+            "AN": ("antarctica", "antarctique"),
+            "AS": ("asia", "asie"),
+            "EU": ("europe",),
+            "NA": ("north america", "amerique du nord"),
+            "SA": ("south america", "amerique du sud"),
+            "OC": ("oceania", "oceanie"),
+        })
+
+        # 2. Statuts ontologiques / réalité
+        self.ajouter_partition_disjointe("ONTOLOGIE_STATUT", {
+            "IRREEL_ANNULE": (
+                "fictional", "mythical", "myth", "hoax", "legend", "rumored", "planned",
+                "unreleased", "cancelled", "canceled", "scrapped", "imaginary", "fake",
+                "fictif", "fictive", "mythique", "canular", "annule", "annulee",
+            ),
+            "REEL_PUBLIE": (
+                "real", "true", "historical", "built", "released", "actually happened",
+                "factual", "authentic", "nonfiction", "reel", "reelle", "historique", "publie",
+            ),
+        })
+
+        # 3. Statuts juridiques & modaux (3 partitions propres)
+        self.ajouter_partition_disjointe("LEGALITE", {
+            "LEGAL": ("legal", "allowed", "permitted", "lawful", "authorized", "permis", "autorise"),
+            "ILLEGAL": ("illegal", "banned", "prohibited", "outlawed", "unlawful", "forbidden", "proscribed", "interdit", "proscrit"),
+        })
+        self.ajouter_partition_disjointe("OBLIGATION", {
+            "OBLIGATOIRE": ("mandatory", "required", "compulsory", "obligatory", "obligatoire"),
+            "FACULTATIF": ("optional", "voluntary", "exempt", "discretionary", "elective", "facultatif", "optionnel"),
+        })
+        self.ajouter_partition_disjointe("JURIDICTION", {
+            "FEDERAL": ("federal", "federale"),
+            "LOCAL_ETAT": ("state-only", "local-only", "municipal", "provincial"),
+        })
+
+        # 4. Taxonomie biologique & relations média
+        self.ajouter_partition_disjointe("TAXONOMIE_BIO", {
+            "MAMMAL": ("mammal", "mammals", "mammifere", "mammiferes"),
+            "BIRD": ("bird", "birds", "oiseau", "oiseaux"),
+            "REPTILE": ("reptile", "reptiles"),
+            "AMPHIBIAN": ("amphibian", "amphibians", "amphibien"),
+            "FISH": ("fish", "fishes", "poisson", "poissons"),
+            "INSECT": ("insect", "insects", "insecte", "insectes"),
+            "ARACHNID": ("arachnid", "spider", "spiders", "araignee"),
+            "PLANT": ("plant", "plants", "plante", "plantes"),
+            "FUNGUS": ("fungus", "fungi", "mushroom", "champignon"),
+        })
+        self.ajouter_partition_disjointe("MEDIA_RELATION", {
+            "SEQUEL": ("sequel", "suite"),
+            "PREQUEL": ("prequel", "prequelle"),
+            "SPINOFF": ("spin-off", "spinoff"),
+            "REMAKE": ("remake",),
+            "REBOOT": ("reboot",),
+        })
 
     def stats(self) -> Dict[str, int]:
         n_or = sum(1 for edges in self._out.values() for e in edges if e.est_or)

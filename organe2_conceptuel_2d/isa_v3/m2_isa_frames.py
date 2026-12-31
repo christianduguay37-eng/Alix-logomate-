@@ -190,9 +190,9 @@ _LEX_PRIMITIVES: List[Tuple[str, str, int, Optional[str]]] = [
     (r"\b(?:diminue|diminuer|reduit|reduire|baisse|baisser|chute|chuter|decreases?|decreased|reduces?|reduced|drops?|dropped)\b", "DIMINUER", +1, None),
     (r"\b(?:stabilise|stabiliser|maintient|maintenir|stabilizes?)\b", "STABILISER", +1, None),
     (r"\b(?:cree|creer|construit|publie|publier|deploie|deploiement|creates?|created|published)\b", "CREER", +1, None),
-    (r"\b(?:detruit|detruire|casse|brise|destroys?|destroyed)\b", "DETRUIRE", -1, None),
+    (r"\b(?:detruit|detruire|casse|brise|destroys?|destroyed|demolished|extinct)\b", "DETRUIRE", -1, None),
     (r"\b(?:transforme|transformer|modifie|ajustements?|ajuste|transforms?|changes?)\b", "TRANSFORMER", +1, None),
-    (r"\b(?:cesse|cesser|arrete|arreter|stop|stopped)\b", "ARRETER", -1, None),
+    (r"\b(?:cesse|cesser|arrete|arreter|stop|stopped|formerly|used\s+to|no\s+longer|ended\s+in|ended\s+on|cancelled|canceled|disbanded|defunct|abolished|repealed|retired|died|deceased|discontinued|closed\s+permanently)\b", "ARRETER", -1, None),
     (r"\b(?:commence|commencer|debute|begins?|started)\b", "COMMENCER", +1, None),
     (r"\b(?:continue|continuer|poursuit|continues?|keeps?)\b", "CONTINUER", +1, None),
     # Épistémique & Discours (Famille 6)
@@ -225,13 +225,35 @@ _LEX_PRIMITIVES: List[Tuple[str, str, int, Optional[str]]] = [
     (r"\b(?:est\s+un|est\s+une|sont\s+des|is\s+a|is\s+an)\b", "EST_UN", +1, None),
 ]
 
+# Verrou anti-FN obligatoire (Patch #4) : ces tournures n'inversent JAMAIS la polarité de la proposition !
+_NON_NEGATING_IDIOM_PAT = re.compile(
+    r"\b(?:not\s+only|not\s+just|not\s+merely|not\s+simply|no\s+less\s+than|nothing\s+short\s+of|"
+    r"cannot\s+wait|can't\s+wait|not\s+unlike|non\s+seulement|pas\s+seulement|pas\s+uniquement)\b",
+    re.IGNORECASE,
+)
+
+# Marqueurs aspectuels EN/FR projetant CESSER (t_avant=+1, t_apres=-1) — Patch #2
+_CESSATION_EN_FR_PAT = re.compile(
+    r"\b(?:formerly|used\s+to|no\s+longer|ended\s+in|ended\s+on|cancelled|canceled|disbanded|defunct|"
+    r"abolished|repealed|retired|died\s+in|died\s+on|deceased|ceased\s+to|discontinued|closed\s+permanently|"
+    r"demolished|extinct|was\s+a\s+former|is\s+a\s+former|autrefois|jadis|a\s+pris\s+fin|dissous|aboli|abrog[eé]|d[eé]c[eé]d[eé]|ferm[eé]\s+d[eé]finitivement)\b",
+    re.IGNORECASE,
+)
+
 _NEG_CLAUSAL_PAT = re.compile(
     r"(?:\bne\s+|\bn')[a-zà-ÿ']+(?:\s+[a-zà-ÿ']+){0,2}\s+(?:pas|point|gu[eè]re|jamais|rien|aucun|aucune|plus)\b|"
     r"\b(?:n'est|est|sont|fait|peut|doit|a|ont|empeche|emp[eê]che)\s+pas\b|"
     r"\b(?:aucun|aucune|jamais|nullement|sans\s+(?:effet|permis|preuve)|"
-    r"not|never|no\s+significant|no\s+effect|no\s+longer|none|cannot|can't|don't|doesn't|didn't|isn't|aren't|wasn't|weren't)\b",
+    r"not|never|no\s+significant|no\s+effect|no\s+longer|none|neither|nor|"
+    r"cannot|can't|don't|doesn't|didn't|won't|wouldn't|couldn't|shouldn't|isn't|aren't|wasn't|weren't|hasn't|haven't|hadn't|"
+    r"unable\s+to|ineligible|incapable|failed\s+to|fails\s+to|lacks?|lacking)\b",
     re.IGNORECASE,
 )
+
+def has_effective_negation(clause: str) -> bool:
+    """Détecte la négation réelle en neutralisant d'abord 'not only / not just / non seulement' (Verrou anti-FN)."""
+    masked = _NON_NEGATING_IDIOM_PAT.sub(" ", clause)
+    return bool(_NEG_CLAUSAL_PAT.search(masked))
 
 # Quantificateurs descendants (inversent la monotonie) vs ascendants
 _QUANT_DESC_PAT = re.compile(r"\b(?:aucun|aucune|jamais|rarement|[àa]\s+peine|peu\s+de|moins\s+de|au\s+plus|seul|seule|uniquement|none|never|rarely|hardly|few|at\s+most|only|solely)\b", re.IGNORECASE)
@@ -541,7 +563,8 @@ class CompilateurFramesISA:
 
                 # --- 6. Clause standard compilée en FrameISA ---
                 prim, pol_prim, ksig = self._detecter_primitive(cl)
-                has_neg = bool(_NEG_CLAUSAL_PAT.search(cl))
+                has_neg = has_effective_negation(cl)
+                has_cess = bool(_CESSATION_EN_FR_PAT.search(cl))
                 # Polarité effective : si négation syntaxique sur une primitive positive -> -1 ;
                 # si double négation implicative (ex. "empêche pas") -> projection Karttunen (0) !
                 if ksig == "EMPECHER" and has_neg and prim == "EMPECHER":
@@ -577,6 +600,7 @@ class CompilateurFramesISA:
                     strate=strate,
                     raw_clause=cl,
                     karttunen_sig=ksig,
+                    aspect_op=("CESSER" if has_cess else None),
                     valeurs_numeriques=nums,
                 ))
 
