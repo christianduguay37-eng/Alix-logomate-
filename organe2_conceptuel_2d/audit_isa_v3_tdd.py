@@ -1,0 +1,234 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""Suite de Tests Adversariaux TDD Jour 1 — ISA Cognitif V3 (Modules 1 à 6 · 0 token).
+
+Contient INTÉGRALEMENT et VERBATIM les 5 cas-torture Niveau 5-6 + les matrices formelles :
+  - CAS 1 : Emboîtement Karttunen + Aspectuel + Polyphonie + Irréel du passé
+  - CAS 2 : Signal brut Module 1 + Homophones + Viterbi OOV + Paraphrase INTERDIRE + Seuil 22h > 21h
+  - CAS 3 : Audit Niveau 5-6 (5 strates + Quantificateur partiel + Sauts illégaux + Angles morts + Popper)
+  - CAS 4 : Arbitre Multi-Sources + Périmètre (DECALAGE_PERIMETRE vs CONTRADICTION_FACTUELLE_PURE)
+  - CAS 5 : Chaînage M3/M4 + Loi du maillon faible OR/SEUIL + MAILLON_MANQUANT(Revenu(Entreprise_A))
+  - Matrices complètes : Karttunen 6 cases, Aspectuel 3 lignes, Coréférence 3 verrous, Anti-par-cœur M6.
+"""
+
+from __future__ import annotations
+
+import pathlib
+import sys
+import tempfile
+
+_HERE = pathlib.Path(__file__).resolve().parent
+if str(_HERE) not in sys.path:
+    sys.path.insert(0, str(_HERE))
+
+from isa_v3 import (
+    BoucleAutoExtension4Tiroirs,
+    CompilateurFramesISA,
+    CortexAuditMethodologique,
+    DecodeurSignalBrut,
+    GrapheTypeISA,
+    PRIMITIVES_80,
+    PlanificateurDAG,
+    TYPES_ARETES_10,
+)
+from isa_v3.m2_isa_frames import projeter_aspect, projeter_karttunen
+from isa_v3.m5_audit_methodologique import SourceEnonce
+
+
+def main() -> int:
+    m1 = DecodeurSignalBrut()
+    m2 = CompilateurFramesISA()
+    m3 = GrapheTypeISA(charger_socle_or=True)
+    m4 = PlanificateurDAG(graphe=m3, decodeur=m1, compilateur=m2, max_hops=4)
+    m5 = CortexAuditMethodologique(decodeur=m1, compilateur=m2)
+
+    passed = 0
+    total = 0
+
+    def check(name: str, cond: bool, detail: str = "") -> None:
+        nonlocal passed, total
+        total += 1
+        mark = "PASS" if cond else "FAIL"
+        if cond:
+            passed += 1
+        print(f"[{mark}] {total:02d}. {name}" + (f" -> {detail}" if detail else ""))
+
+    # ==================================================================
+    # CAS 1 — Emboîtement Karttunen + Aspectuel + Polyphonie + Irréel
+    # ==================================================================
+    cas1_txt = (
+        "Selon le vérificateur, la direction n'a pas cessé de retarder l'audit, "
+        "même si elle nie avoir empêché les inspecteurs d'accéder aux serveurs. "
+        "Si la direction avait publié le rapport en mars, l'amende aurait été évitée."
+    )
+    r1a = m4.verifier_sur_texte(cas1_txt, "La direction a-t-elle retardé l'audit avant et encore maintenant ?")
+    r1b = m4.verifier_sur_texte(cas1_txt, "Les inspecteurs ont-ils accédé aux serveurs ?")
+    r1c = m4.verifier_sur_texte(cas1_txt, "Le rapport a-t-il été publié en mars ?")
+    r1d = m4.verifier_sur_texte(cas1_txt, "L'amende a-t-elle été évitée ?")
+
+    check(
+        "CAS 1A : Retard audit avant & maintenant = VRAI UNIQUEMENT dans Source=vérificateur (jamais fait nu)",
+        r1a.statut == "VRAI_DANS_SOURCE_UNIQUEMENT"
+        and "vérificateur" in (r1a.source_encapsulee or "").lower()
+        and r1a.t_avant == +1 and r1a.t_apres == +1,
+        f"statut={r1a.statut} src={r1a.source_encapsulee} t=({r1a.t_avant},{r1a.t_apres})",
+    )
+    check(
+        "CAS 1B : Inspecteurs ont-ils accédé aux serveurs ? -> INDETERMINE (Karttunen NIER 0|0 + EMPECHER -|0)",
+        r1b.statut == "INDETERMINE",
+        f"statut={r1b.statut} | {r1b.reponse}",
+    )
+    check(
+        "CAS 1C : Le rapport a-t-il été publié en mars ? -> FAUX (irréel du passé)",
+        r1c.statut == "VERIF_REFUTE",
+        f"statut={r1c.statut} | {r1c.reponse}",
+    )
+    check(
+        "CAS 1D : L'amende a-t-elle été évitée ? -> FAUX (irréel du passé, jamais OBS)",
+        r1d.statut == "VERIF_REFUTE",
+        f"statut={r1d.statut} | {r1d.reponse}",
+    )
+
+    # ==================================================================
+    # CAS 2 — Signal brut M1 + Homophones + Viterbi + INTERDIRE + Seuil 22h > 21h
+    # ==================================================================
+    cas2_txt = "ces clair que le nouvo reglemnt proscri lusage du drone apres 21h , sa empeche pas le monde desayer mais son presque tous pogner sans permis ."
+    cas2_q = "Peut-on légalement faire voler un drone à 22 h ?"
+    dec2 = m1.decoder(cas2_txt)
+    r2 = m4.verifier_sur_texte(cas2_txt, cas2_q)
+    norm2 = dec2.texte_normalise.lower()
+
+    check(
+        "CAS 2A : Passe homophones (ces->c'est, sa->ça, son->sont)",
+        "c'est clair" in norm2 and "ça empêche" in norm2 and "sont presque" in norm2,
+        dec2.texte_normalise,
+    )
+    check(
+        "CAS 2B : Viterbi + phonétique OOV (nouvo, reglemnt, proscri, lusage, desayer)",
+        all(w in norm2 for w in ("nouveau", "règlement", "proscrit", "l'usage", "d'essayer")),
+        dec2.texte_normalise,
+    )
+    check(
+        "CAS 2C : Primitive INTERDIRE (proscrit) + seuil 22 > 21 -> VERIF_REFUTE (Non)",
+        r2.statut == "VERIF_REFUTE",
+        f"statut={r2.statut} | preuve={r2.chaine_preuve}",
+    )
+
+    # ==================================================================
+    # CAS 3 — Audit Niveau 5-6 (5 strates + Quantif partiel + Sauts + Angles morts + Popper)
+    # ==================================================================
+    cas3_txt = (
+        "Les accidents ont bondi de 40 % dans le secteur depuis le déploiement des bornes intelligentes. "
+        "Tous les opérateurs n'ont pas suivi la mise à jour. "
+        "Des ajustements indispensables doivent donc être imposés immédiatement pour garantir la sécurité."
+    )
+    aud3 = m5.auditer(cas3_txt)
+    strates3 = [s["strate"] for s in aud3.strates_par_phrase]
+    sauts3 = {s.code for s in aud3.sauts_illegaux}
+    angles3 = {a.code for a in aud3.angles_morts}
+
+    check(
+        "CAS 3A : Strates P1=OBS (partielle), P2=OBS (négation partielle), P3=NORM",
+        strates3 == ["OBS", "OBS", "NORM"]
+        and "OBS_PARTIELLE" in aud3.strates_par_phrase[0]["note"]
+        and len(aud3.negations_partielles) == 1
+        and "EXISTE" in aud3.negations_partielles[0]["formule"],
+        f"strates={strates3} neg_part={aud3.negations_partielles}",
+    )
+    check(
+        "CAS 3B : Sauts illégaux : POST_HOC + GUILLOTINE_DE_HUME",
+        "POST_HOC_CORRELATION_CAUSALITE" in sauts3 and "GUILLOTINE_DE_HUME" in sauts3,
+        str(sorted(sauts3)),
+    )
+    check(
+        "CAS 3C : Angles morts : DENOMINATEUR_MANQUANT + ASYMETRIE_AGENTIVITE + VARIABLE_FIGEE",
+        {"DENOMINATEUR_MANQUANT", "ASYMETRIE_AGENTIVITE", "VARIABLE_FIGEE"}.issubset(angles3),
+        str(sorted(angles3)),
+    )
+    check(
+        "CAS 3D : Contre-exemple minimal généré automatiquement (zone témoin / dénominateur)",
+        len(aud3.contre_exemples_minimaux) >= 1 and any("témoin" in ce.lower() or "dénominateur" in ce.lower() for ce in aud3.contre_exemples_minimaux),
+        aud3.contre_exemples_minimaux[0][:100] if aud3.contre_exemples_minimaux else "",
+    )
+
+    # ==================================================================
+    # CAS 4 — Arbitre Multi-Sources + Périmètre
+    # ==================================================================
+    src_a = SourceEnonce("Source A", "2024", "2024, souris", "Le composé X réduit l'inflammation de 60 %.")
+    src_b = SourceEnonce("Source B", "2025", "2025, essai humain 12 semaines, cohorte H1", "Le composé X n'a aucun effet significatif sur l'inflammation.")
+    src_c = SourceEnonce("Source C", "2025", "2025, même essai humain 12 semaines, même cohorte H1", "Le composé X a réduit l'inflammation de 35 %.")
+    arb_ab = m5.arbitrer_sources(src_a, src_b)
+    arb_bc = m5.arbitrer_sources(src_b, src_c)
+
+    check("CAS 4A : Source A vs Source B -> DECALAGE_PERIMETRE (souris vs humain)", arb_ab.verdict == "DECALAGE_PERIMETRE", f"{arb_ab.verdict} | {arb_ab.explication}")
+    check("CAS 4B : Source B vs Source C -> CONTRADICTION_FACTUELLE_PURE", arb_bc.verdict == "CONTRADICTION_FACTUELLE_PURE", f"{arb_bc.verdict} | {arb_bc.explication}")
+
+    # ==================================================================
+    # CAS 5 — Chaînage M3/M4 + Loi du maillon faible OR/SEUIL + MAILLON_MANQUANT
+    # ==================================================================
+    g5 = GrapheTypeISA(charger_socle_or=False)
+    g5.ajouter_arete("Rimouski", "PARTIE_DE", "Québec", tier="OR")
+    g5.ajouter_arete("Québec", "PARTIE_DE", "Canada", tier="OR")
+    g5.ajouter_arete("Entreprise_A", "SITUEE_A", "Rimouski", tier="OR")
+    g5.ajouter_arete("Subvention_Z", "CONDITION_DE", "Revenu_inférieur_50k", tier="OR")
+    g5.ajouter_arete("Entreprise_A", "EST_UN", "Organisme_exonéré", tier="SEUIL")
+    g5.ajouter_arete("Organisme_exonéré", "IMPLIQUE", "Exonéré_taxe", tier="OR")
+    p5 = PlanificateurDAG(graphe=g5, decodeur=m1, compilateur=m2, max_hops=4)
+
+    q5_1 = p5.verifier_relation_graphe("Entreprise_A", "Canada")
+    q5_2 = p5.verifier_relation_graphe("Entreprise_A", "Subvention_Z")
+    q5_3 = p5.verifier_relation_graphe("Entreprise_A", "Exonéré_taxe")
+
+    check("CAS 5 Q1 : Entreprise_A au Canada ? -> VERIF_CONFIRME (100 % OR)", q5_1.statut == "VERIF_CONFIRME" and q5_1.trust_chaine == "OR", f"{q5_1.statut} | {q5_1.chaine_preuve}")
+    check("CAS 5 Q2 : Admissible Subvention_Z ? -> MAILLON_MANQUANT(Revenu(Entreprise_A))", q5_2.statut == "MAILLON_MANQUANT" and q5_2.maillon_manquant == "Revenu(Entreprise_A)", f"{q5_2.statut} | {q5_2.maillon_manquant}")
+    check("CAS 5 Q3 : Exonérée de taxe ? -> HYPOTHESE_GRAPHE uniquement (1 arête SEUIL)", q5_3.statut == "HYPOTHESE_GRAPHE" and q5_3.trust_chaine == "SEUIL", f"{q5_3.statut} | {q5_3.chaine_preuve}")
+
+    # ==================================================================
+    # VÉRIFICATIONS FORMELLES SUPPLÉMENTAIRES (M1..M6)
+    # ==================================================================
+    check("ISA-80 exactement 80 primitives & 10 types d'arêtes", len(PRIMITIVES_80) == 80 and len(TYPES_ARETES_10) == 10)
+    check(
+        "Table Karttunen 6 cases exactes",
+        projeter_karttunen("REUSSIR", True)[0] == +1 and projeter_karttunen("REUSSIR", False)[0] == -1
+        and projeter_karttunen("ECHOUER", True)[0] == -1 and projeter_karttunen("ECHOUER", False)[0] == +1
+        and projeter_karttunen("FORCER", True)[0] == +1 and projeter_karttunen("FORCER", False)[0] == 0
+        and projeter_karttunen("EMPECHER", True)[0] == -1 and projeter_karttunen("EMPECHER", False)[0] == 0
+        and projeter_karttunen("FACTIF", True)[0] == +1 and projeter_karttunen("FACTIF", False)[0] == +1
+        and projeter_karttunen("EPISTEMIQUE", True)[1] == "ENCAPSULE_SOURCE",
+    )
+    check(
+        "Table aspectuelle symétrique 3 lignes exactes",
+        projeter_aspect("CESSER", True) == {"t_avant": +1, "t_apres": -1}
+        and projeter_aspect("CESSER", False) == {"t_avant": +1, "t_apres": +1}
+        and projeter_aspect("COMMENCER", True) == {"t_avant": -1, "t_apres": +1}
+        and projeter_aspect("COMMENCER", False) == {"t_avant": -1, "t_apres": -1}
+        and projeter_aspect("CONTINUER", True) == {"t_avant": +1, "t_apres": +1}
+        and projeter_aspect("CONTINUER", False) == {"t_avant": +1, "t_apres": -1},
+    )
+    check("M1 Viterbi sur chaînes collées (pudechrifrer / griosla)", "pu déchiffrer" in m1.decoder("pudechrifrer").texte_normalise and "gros la" in m1.decoder("griosla").texte_normalise)
+    check("M1 Garde OOV stricte ne massacre pas un nom propre (Rimouski)", "Rimouski" in m1.decoder("Rimouski est au Québec.").texte_normalise)
+
+    # Coréférence 3 verrous (Patch #3) : chien->animal PASS (2 sauts OR), chien->entité BLOQUÉ (liste noire + >2 sauts)
+    c_ok = m3.resoudre_coreference_infidele(["le chien"], "l'animal")
+    c_blk = m3.resoudre_coreference_infidele(["le chien"], "l'entité")
+    check("M3 Coréférence 3 verrous : chien->animal (<=2 sauts OR) PASS & chien->entité BLOQUÉ", c_ok is not None and c_ok[0] == "le chien" and c_blk is None, f"ok={c_ok} blk={c_blk}")
+
+    # Module 6 : Anti-par-cœur (refuse (question, réponse)) + patch structurel valide dans Tiroir 1
+    with tempfile.TemporaryDirectory() as tmpd:
+        m6 = BoucleAutoExtension4Tiroirs(pathlib.Path(tmpd) / "patches.jsonl", decodeur=m1, compilateur=m2, graphe=m3)
+        refused_qa = False
+        try:
+            m6.enregistrer_patch("TIROIR_1_SURFACE", {"question": "Q", "reponse": "R"}, "interdit")
+        except ValueError:
+            refused_qa = True
+        p_ok = m6.enregistrer_patch("TIROIR_1_SURFACE", {"forme_sale": "blablaocr", "forme_propre": "règlement"}, "OCR test")
+        check("M6 Anti-par-cœur (refuse Q/R) + Patch Tiroir 1 actif live", refused_qa and "règlement" in m1.decoder("blablaocr").texte_normalise and p_ok.tiroir == "TIROIR_1_SURFACE")
+
+    print("=" * 84)
+    print(f"RÉSULTAT SUITE TDD JOUR 1 (ISA V3 · 5 CAS-TORTURE + MATRICES) : {passed}/{total} PASS (0 token)")
+    print("=" * 84)
+    return 0 if passed == total else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

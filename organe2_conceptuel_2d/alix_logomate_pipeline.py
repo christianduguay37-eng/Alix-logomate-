@@ -60,6 +60,7 @@ from meta_apprenant_0token import MetaApprenant0Token
 from mmap_conceptuel_2d import SubstratConceptuelMmap
 from moteur_agentif_th117 import MoteurAgentifTH117
 from moteur_analyse_discours_0token import AnalyseurDiscours0Token
+from isa_v3 import CortexISAV3
 from moteur_exploration_innovation_0token import (
     ExplorateurInconnu0Token,
     MoteurInnovation6Paliers0Token,
@@ -291,6 +292,7 @@ class AlixLogomatePipeline:
         self.explorateur_inconnu = ExplorateurInconnu0Token()
         self.moteur_innovation_6p = MoteurInnovation6Paliers0Token()
         self.analyseur_discours = AnalyseurDiscours0Token()
+        self.cortex_isa_v3 = CortexISAV3(ledger_path=self.substrat_2d.store_dir / "isa_v3_patches.jsonl")
 
         # Handles des organes Amont 0-token
         self._lmh_normalize = None
@@ -531,6 +533,7 @@ class AlixLogomatePipeline:
             "moteur_graphe_multihop_0token": True,
             "moteur_agentif_multietapes_th117": True,
             "analyseur_discours_comprehension_0token": True,
+            "cortex_isa_v3_80primitives_karttunen": True,
             "memoire_procedurale_playbooks_mmap": self.memoire_procedurale is not None and self.memoire_procedurale.stats()["total_procedures"] > 0,
             "c_core_10_cartouches_dll": self._c_bridge is not None,
             "arborescence_v15_lazy": self._arbo_available,
@@ -572,8 +575,23 @@ class AlixLogomatePipeline:
 
         low_raw = raw_q.lower()
 
-        # 1A-bis. Cortex de Compréhension de Lecture & Analyse du Discours V2 (0 token · OR 63/64)
-        # Avant LMH_Normaliseur_QC pour ne jamais bloquer un passage narratif sur "sa"/"plus" ou "si..."
+        # 1A-bis. Cortex ISA V3 (Modules 1..6 : Audit Niveau 5-6 + Arbitrage Multi-Sources) & Discours V2
+        res_v3 = self.cortex_isa_v3.executer_demande(raw_q)
+        if res_v3 is not None:
+            return PreuveAmont(
+                question_brute=raw_q,
+                question_normalisee=raw_q,
+                registre_qc="R2_BANC_DE_BOIS",
+                organe_source=res_v3["mode"],
+                statut="PROUVE",
+                signe_logique=1,
+                synthese_niveau0=res_v3["synthese"],
+                faits_prouves=res_v3.get("faits") or [],
+                alertes_lucifer=alertes_in,
+                elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                details={"operationnel_verbatim": True, "isa_v3_data": res_v3.get("data") or {}},
+            )
+
         res_disc = self.analyseur_discours.executer(raw_q)
         if res_disc is not None:
             st_d = "REFUTE" if "REFUTE" in str(res_disc.get("mode", "")) or "CONTRADICTION" in str(res_disc.get("mode", "")) else (
