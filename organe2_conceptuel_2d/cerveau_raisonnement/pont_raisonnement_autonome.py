@@ -37,6 +37,7 @@ for _p in (str(_ORGANE2), str(_HERE), str(_CAP_DIR), str(_SOLV_DIR)):
 
 from alix_2d_schema import norm_ascii
 from moteur_raisonnement_symbolique_0token import MoteurRaisonnementSymbolique0Token
+from .prose_raisonnement_0token import rediger_causes_ou_effets_prose, rediger_pont_prose
 
 
 def _default_bases_dir() -> pathlib.Path:
@@ -483,18 +484,11 @@ class PontRaisonnementAutonome:
             a, b = m_rel.group(1).strip(), m_rel.group(2).strip()
             path = self.graphe.trouver_pont(a, b, max_hops=3)
             if path:
-                steps_s = " → ".join(
-                    f"`{s}` --[{r}]--> `{o}`" + (f" *({e})*" if e else "")
-                    for s, r, o, e in path
-                )
                 return {
                     "mode": "CERVEAU_AUTONOME/PONT_MULTISAUT",
                     "statut_pipeline": "PROUVE",
                     "signe_logique": 1,
-                    "synthese": (
-                        f"🔗 **Liaison multi-sauts (0 token · 100 % local C: · {len(path)} saut(s))** :\n"
-                        f"{steps_s}"
-                    ),
+                    "synthese": rediger_pont_prose(a, b, path),
                     "faits": [f"{s} --[{r}]--> {o}" for s, r, o, _ in path],
                 }
 
@@ -512,23 +506,13 @@ class PontRaisonnementAutonome:
                 if len(effets) >= 6:
                     break
             if effets:
-                seen: Set[str] = set()
-                lines = [f"➡️ **Projection causale avant (0 token · 100 % local C:) — depuis « {cible} »** :"]
-                faits = []
-                for rel, obj, _w, exp in effets:
-                    if obj in seen:
-                        continue
-                    seen.add(obj)
-                    lines.append(f"  • `--[{rel}]-->` **{obj}**" + (f" — {exp}" if exp else ""))
-                    faits.append(f"{cible} --[{rel}]--> {obj}")
-                    if len(seen) >= 6:
-                        break
+                items_p = [(rel, obj, exp) for rel, obj, _w, exp in effets]
                 return {
                     "mode": "CERVEAU_AUTONOME/PROJECTION_CAUSALE",
                     "statut_pipeline": "PROUVE",
                     "signe_logique": 1,
-                    "synthese": "\n".join(lines),
-                    "faits": faits,
+                    "synthese": rediger_causes_ou_effets_prose(cible, "forward", items_p),
+                    "faits": [f"{cible} --[{rel}]--> {obj}" for rel, obj, _w, _e in effets[:5]],
                 }
 
         # 4. Mouvement ← (RECULER / DIAGNOSTIQUER : "qu'est-ce qui cause X ?", "quelles sont les causes de X ?")
@@ -545,23 +529,13 @@ class PontRaisonnementAutonome:
                 if len(causes) >= 6:
                     break
             if causes:
-                seen = set()
-                lines = [f"⬅️ **Diagnostic causal arrière / abduction (0 token · 100 % local C:) — causes de « {cible} »** :"]
-                faits = []
-                for rel, src, _w, exp in causes:
-                    if src in seen:
-                        continue
-                    seen.add(src)
-                    lines.append(f"  • **{src}** `--[{rel}]-->` `{cible}`" + (f" — {exp}" if exp else ""))
-                    faits.append(f"{src} --[{rel}]--> {cible}")
-                    if len(seen) >= 6:
-                        break
+                items_p = [(rel, src, exp) for rel, src, _w, exp in causes]
                 return {
                     "mode": "CERVEAU_AUTONOME/DIAGNOSTIC_CAUSAL",
                     "statut_pipeline": "PROUVE",
                     "signe_logique": 1,
-                    "synthese": "\n".join(lines),
-                    "faits": faits,
+                    "synthese": rediger_causes_ou_effets_prose(cible, "backward", items_p),
+                    "faits": [f"{src} --[{rel}]--> {cible}" for rel, src, _w, _e in causes[:5]],
                 }
 
         return None

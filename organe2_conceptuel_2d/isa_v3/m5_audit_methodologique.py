@@ -284,7 +284,7 @@ class CortexAuditMethodologique:
         low_all = norm_ascii(clean)
 
         # Saut 1 : Corrélation / Post hoc ("depuis le déploiement / l'interdiction..." -> hausse/baisse ou mesure normative)
-        m_ph = re.search(r"\b(depuis\s+(?:l['’]|(?:le|la|les)\s+)[^,.;!?]{3,75}|apr[eè]s\s+(?:l['’]|(?:le|la|les)\s+)[^,.;!?]{3,65})", clean, re.I)
+        m_ph = re.search(r"\b(depuis\s+(?:l['’]|(?:le|la|les)\s+)[^,.;!?]{3,95}|apr[eè]s\s+(?:l['’]|(?:le|la|les)\s+)[^,.;!?]{3,85})", clean, re.I)
         if m_ph and re.search(r"\b(?:bondi|grimpe|augmente|progresse|baisse|chute|recule|diminue|donc|imposes?|urgent|etendre|ajustements?|cause|provoque)\b", low_all):
             sauts.append(SautIllegal(
                 code="POST_HOC_CORRELATION_CAUSALITE",

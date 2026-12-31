@@ -38,6 +38,12 @@ for _p in (str(_ORGANE2), str(_HERE)):
 from alix_2d_schema import norm_ascii
 from moteur_deductif_causal import MoteurDeductifCausal
 from .pont_raisonnement_autonome import GrapheLiaisonLocal, _FR_TO_EN, _norm_node
+from .prose_raisonnement_0token import (
+    rediger_cascade_prose,
+    rediger_diagnostic_prose,
+    rediger_intervention_prose,
+    rediger_pont_prose,
+)
 
 
 _STOP_CONCEPTS = frozenset({
@@ -370,32 +376,19 @@ class EspaceTravailLiaison:
         if not retenues and not eliminees:
             return None
 
-        lines = [
-            f"🩺 **Diagnostic causal par élimination — Espace de Travail Dynamique (0 token · 100 % C:)**",
-            f"- **Symptôme observé** : « {symptome} » en panne / inactif"
-            + (f" | **Éléments intacts** : {', '.join(pos_obs)}" if pos_obs else ""),
-            f"- **Mini-monde mobilisé** : {mm.nb_fiches_1m} fiche(s) 1M + {mm.nb_aretes_locales} arête(s) causales locales",
-        ]
-        if eliminees:
-            lines.append("- **Causes ÉLIMINÉES (Modus Tollens `⊥`)** :")
-            for c, r in eliminees[:4]:
-                lines.append(f"  ✗ **{c}** — {r}")
-        if retenues:
-            lines.append("- **Causes RETENUES à vérifier en priorité (`←`)** :")
-            for c, r in retenues[:4]:
-                lines.append(f"  ✓ **{c}** — {r}")
-
+        prose_diag = rediger_diagnostic_prose(symptome, pos_obs, eliminees, retenues)
         return {
             "mode": "EWLD/DIAGNOSTIC_ABDUCTION",
             "statut_pipeline": "PROUVE",
             "signe_logique": 1,
-            "synthese": "\n".join(lines),
+            "synthese": prose_diag,
             "faits": [f"Elimine:{c}" for c, _ in eliminees[:3]] + [f"Retenu:{c}" for c, _ in retenues[:3]],
             "data": {
                 "symptome": symptome,
                 "intacts": pos_obs,
                 "eliminees": [c for c, _ in eliminees],
                 "retenues": [c for c, _ in retenues],
+                "nb_fiches_1m": mm.nb_fiches_1m,
             },
         }
 
@@ -446,27 +439,14 @@ class EspaceTravailLiaison:
         if not impacts:
             return None
 
-        dir_lbl = "AUGMENTE (+)" if signe_init > 0 else "DIMINUE / S'ARRÊTE (-)"
-        lines = [
-            f"🔮 **Simulation de cascade hypothétique — Espace de Travail Dynamique (0 token · 100 % C:)**",
-            f"- **Hypothèse testée (`→`)** : « {cible} » **{dir_lbl}** (mini-monde : {mm.nb_fiches_1m} fiche(s) 1M + {mm.nb_aretes_locales} arêtes)",
-            "- **Effets propagés par ricochet** :",
-        ]
-        for depth, node, sgn, path in impacts[:7]:
-            fl = "⬆️ hausse/activation (+)" if sgn > 0 else "⬇️ baisse/inhibition (-)"
-            lines.append(f"  • `[saut {depth}]` **{node}** : {fl} *(via {' → '.join(path)})*")
-        if boucles:
-            lines.append("- **Boucles dynamiques détectées** : " + " ; ".join(boucles[:2]))
-        if mm.lois_generiques:
-            lines.append(f"- **Ancrage empirique (1,30M lois)** : « {mm.lois_generiques[0][:140]} »")
-
+        prose_sim = rediger_cascade_prose(cible, signe_init, impacts, boucles, mm.lois_generiques)
         return {
             "mode": "EWLD/SIMULATION_CASCADE",
             "statut_pipeline": "PROUVE",
             "signe_logique": 1,
-            "synthese": "\n".join(lines),
+            "synthese": prose_sim,
             "faits": [f"{n} ({'+' if sg > 0 else '-'})" for _, n, sg, _ in impacts[:4]],
-            "data": {"cible": cible, "signe_init": signe_init, "impacts": [(d, n, sg) for d, n, sg, _ in impacts[:7]], "boucles": boucles},
+            "data": {"cible": cible, "signe_init": signe_init, "impacts": [(d, n, sg) for d, n, sg, _ in impacts[:7]], "boucles": boucles, "nb_fiches_1m": mm.nb_fiches_1m},
         }
 
     # ------------------------------------------------------------------
@@ -515,24 +495,17 @@ class EspaceTravailLiaison:
             return None
 
         ranked = sorted(leviers.items(), key=lambda kv: -kv[1][0])[:5]
-        but = f"empêcher / réduire « {cible} »" if bloquer else f"favoriser / obtenir « {cible} »"
-
-        lines = [
-            f"🛠️ **Plan d'intervention — Espace de Travail Dynamique (0 token · 100 % C:)**",
-            f"- **Objectif (`¬ / →`)** : {but} (mini-monde : {mm.nb_fiches_1m} fiche(s) 1M + {mm.nb_aretes_locales} arêtes)",
-            "- **Leviers structurels identifiés (classés par pouvoir d'action)** :",
-        ]
+        lev_prose: List[Tuple[str, str, bool, Optional[str]]] = []
         for lev, (_sc, exp) in ranked:
-            verbe = "Activer / appliquer" if (lev in remedes_actifs or not bloquer) else "Réduire / couper"
             collat = [obj for _r, obj, _w, _e in self.graphe.voisins_sortants(lev, limit=4, causal_only=True) if obj not in cands]
-            col_s = f" *(effet secondaire à surveiller : `{collat[0]}`)*" if collat else ""
-            lines.append(f"  • **{verbe} `{lev}`** — {exp}{col_s}")
+            lev_prose.append((lev, exp, (lev in remedes_actifs), collat[0] if collat else None))
 
+        prose_int = rediger_intervention_prose(cible, bloquer, lev_prose)
         return {
             "mode": "EWLD/PLAN_INTERVENTION",
             "statut_pipeline": "PROUVE",
             "signe_logique": 1,
-            "synthese": "\n".join(lines),
+            "synthese": prose_int,
             "faits": [f"{'Activer' if (lev in remedes_actifs or not bloquer) else 'Couper'} {lev}" for lev, _ in ranked[:3]],
             "data": {"cible": cible, "bloquer": bloquer, "leviers": [lev for lev, _ in ranked], "nb_fiches_1m": mm.nb_fiches_1m},
         }
@@ -546,15 +519,12 @@ class EspaceTravailLiaison:
         # 1. Essayer le BFS rapide sur 3,45M arêtes
         path_cn = self.graphe.trouver_pont(a, b, max_hops=3)
         if path_cn:
-            steps_s = " → ".join(
-                f"`{s}` --[{r}]--> `{o}`" + (f" *({e})*" if e else "")
-                for s, r, o, e in path_cn
-            )
+            prose_p = rediger_pont_prose(a, b, path_cn)
             return {
                 "mode": "EWLD/PONT_HYBRIDE",
                 "statut_pipeline": "PROUVE",
                 "signe_logique": 1,
-                "synthese": f"🔗 **Liaison dynamique multi-sauts (0 token · 100 % C: · {len(path_cn)} saut(s))** :\n{steps_s}",
+                "synthese": prose_p,
                 "faits": [f"{s} --[{r}]--> {o}" for s, r, o, _ in path_cn],
             }
 
@@ -591,20 +561,12 @@ class EspaceTravailLiaison:
             while q_bfs:
                 cur, pth = q_bfs.popleft()
                 if cur in goal_nodes and pth:
-                    steps_s = " → ".join(
-                        f"`{s}` --[{r}]--> `{o}`" + (f" *({e[:90]})*" if e else "")
-                        for s, r, o, e in pth
-                    )
-                    fiches_s = ", ".join(mm.fiches_mobilisees[:4])
+                    prose_1m = rediger_pont_prose(a, b, pth)
                     return {
                         "mode": "EWLD/PONT_FICHES_1M",
                         "statut_pipeline": "PROUVE",
                         "signe_logique": 1,
-                        "synthese": (
-                            f"🔗 **Liaison hybride à travers les fiches 1M d'Alix ({len(pth)} saut(s) · {mm.nb_fiches_1m} fiche(s) mobilisées · 0 token)** :\n"
-                            f"{steps_s}"
-                            + (f"\n- **Fiches 1M mobilisées** : {fiches_s}" if fiches_s else "")
-                        ),
+                        "synthese": prose_1m,
                         "faits": [f"{s} --[{r}]--> {o}" for s, r, o, _ in pth],
                         "data": {"nb_fiches_1m": mm.nb_fiches_1m, "fiches": mm.fiches_mobilisees},
                     }

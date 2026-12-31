@@ -88,7 +88,9 @@ def _split_passage_et_question(raw: str) -> Optional[Tuple[str, str]]:
 
 
 def _formater_verdict_m4(res: ResultatPlanDAG, prefix_memoire: bool = False) -> Dict[str, Any]:
-    """Convertit un ResultatPlanDAG (M4) en réponse conversationnelle claire + statut pipeline."""
+    """Convertit un ResultatPlanDAG (M4) en réponse conversationnelle en prose fluide + statut pipeline."""
+    from cerveau_raisonnement.prose_raisonnement_0token import rediger_verdict_m4_prose
+
     st_map = {
         "VERIF_CONFIRME": ("PROUVE", 1),
         "VRAI_DANS_SOURCE_UNIQUEMENT": ("PROUVE", 1),
@@ -99,20 +101,12 @@ def _formater_verdict_m4(res: ResultatPlanDAG, prefix_memoire: bool = False) -> 
         "NON_MENTIONNE": ("ABSTENTION", 0),
     }
     st_pipe, signe = st_map.get(res.statut, ("PROUVE", 1))
-    tag_mem = " *(texte en mémoire)*" if prefix_memoire else ""
-    lines = [
-        f"🧠 **Analyse & Vérification ISA V3 (0 token · `{res.statut}`)**{tag_mem}",
-        f"**Verdict** : {res.reponse}",
-    ]
-    if res.source_encapsulee:
-        lines.append(f"**Source attribuée** : `{res.source_encapsulee}` (jamais transformé en fait nu)")
-    if res.chaine_preuve:
-        lines.append("**Trace logique** : " + " | ".join(res.chaine_preuve[:3]))
+    prose = rediger_verdict_m4_prose(res, prefix_memoire=prefix_memoire)
     return {
         "mode": f"ISA_V3/VERIF/{res.statut}",
         "statut_pipeline": st_pipe,
         "signe_logique": signe,
-        "synthese": "\n".join(lines),
+        "synthese": prose,
         "faits": [res.reponse] + res.chaine_preuve[:2],
         "data": {
             "statut_isa": res.statut,
@@ -153,11 +147,13 @@ class CortexISAV3:
         self.audit_actif = None
 
     def _reponse_audit(self, texte: str, auto_detecte: bool = False) -> dict:
+        from cerveau_raisonnement.prose_raisonnement_0token import rediger_audit_m5_prose
+
         aud = self.definir_texte_actif(texte)
-        corps = self.m5.formater_audit(aud)
+        corps = rediger_audit_m5_prose(aud)
         pied = (
-            "\n\n💬 *Texte gardé en mémoire : tu peux maintenant me poser des questions dessus "
-            "(vérifier un fait, demander un résumé, les sources ou les angles morts — dis « oublie le texte » pour changer de sujet).*"
+            "\n\nJ'ai gardé ce texte en mémoire : tu peux maintenant me poser des questions dessus, "
+            "me demander un résumé, ses sources ou un contre-exemple (dis « oublie le texte » quand tu veux changer de sujet)."
         )
         return {
             "mode": "ISA_V3/AUDIT_METHODOLOGIQUE_AUTO" if auto_detecte else "ISA_V3/AUDIT_METHODOLOGIQUE",
@@ -238,18 +234,18 @@ class CortexISAV3:
                 yr_m = re.search(r"\b(19\d{2}|20\d{2})\b", meta)
                 yr = yr_m.group(1) if yr_m else ""
                 parsed.append(SourceEnonce(nom=nom, date=yr, perimetre=meta, texte=m.group(3).strip()))
-            lines = ["⚖️ **Arbitrage Multi-Sources ISA V3 (4 diagnostics · 0 token)**"]
+            lines = ["Voici ce que donne la comparaison de ces sources :"]
             verdicts = []
             for i in range(len(parsed)):
                 for j in range(i + 1, len(parsed)):
                     arb = self.m5.arbitrer_sources(parsed[i], parsed[j])
                     verdicts.append({"a": arb.source_a, "b": arb.source_b, "verdict": arb.verdict})
-                    lines.append(f"- **{arb.source_a} vs {arb.source_b}** → `{arb.verdict}` : {arb.explication}")
+                    lines.append(f"Entre {arb.source_a} et {arb.source_b} : {arb.explication}")
             return {
                 "mode": "ISA_V3/ARBITRAGE_MULTI_SOURCES",
                 "statut_pipeline": "PROUVE",
                 "signe_logique": 1,
-                "synthese": "\n".join(lines),
+                "synthese": "\n\n".join(lines),
                 "faits": [f"{v['a']} vs {v['b']}: {v['verdict']}" for v in verdicts],
                 "data": {"arbitrages": verdicts},
             }
@@ -284,59 +280,62 @@ class CortexISAV3:
             ):
                 obs_l = [sp["phrase"] for sp in aud.strates_par_phrase if sp["strate"] in ("OBS", "DEF", "MEC")]
                 norm_l = [sp["phrase"] for sp in aud.strates_par_phrase if sp["strate"] in ("NORM", "EXT")]
-                lines_r = ["📝 **Résumé fidèle du texte en mémoire (ISA V3 · 0 token)**"]
+                p_res: List[str] = []
                 if obs_l:
-                    lines_r.append("- **Faits / observations avancés (`OBS`)** : " + " ".join(obs_l))
+                    p_res.append("En résumé, le texte s'appuie d'abord sur ces constats : " + " ".join(obs_l))
                 if norm_l:
-                    lines_r.append("- **Conclusion / prescription (`NORM/EXT`)** : " + " ".join(norm_l))
+                    p_res.append("Il en conclut ensuite cette prescription : " + " ".join(norm_l))
                 if aud.sources_citees:
-                    lines_r.append(
-                        "- **Sources citées (non endossées comme faits)** : "
-                        + " ; ".join(f"`{s['source']}` [{s['statut']}]" for s in aud.sources_citees[:4])
+                    s_txt = ", ".join(
+                        f"{s['source']} (juge et partie)" if "JUGE_ET_PARTIE" in s.get("statut", "") else s["source"]
+                        for s in aud.sources_citees[:4]
                     )
-                if aud.sauts_illegaux or aud.angles_morts:
-                    alertes_r = [s.code for s in aud.sauts_illegaux[:3]] + [a.code for a in aud.angles_morts[:3]]
-                    lines_r.append("- **Points de vigilance méthodologiques** : " + ", ".join(alertes_r))
+                    p_res.append(f"Ces éléments s'appuient sur {s_txt}, qu'il faut distinguer des faits établis indépendamment.")
                 return {
                     "mode": "ISA_V3/SUIVI_RESUME",
                     "statut_pipeline": "PROUVE",
                     "signe_logique": 1,
-                    "synthese": "\n".join(lines_r),
+                    "synthese": "\n\n".join(p_res) or "Je garde ce texte en mémoire, mais il est trop court pour être résumé davantage.",
                     "faits": [f"OBS={len(obs_l)}", f"NORM={len(norm_l)}", f"Sources={len(aud.sources_citees)}"],
                     "data": {"texte_memorise": True},
                 }
 
             if re.search(r"\b(?:angles?\s+morts?|biais|pieges?|failles?|sauts?\s+(?:logiques?|illegaux)|demonte[- ]le|audite[- ]le)\b", q_low):
+                from cerveau_raisonnement.prose_raisonnement_0token import rediger_audit_m5_prose
                 return {
                     "mode": "ISA_V3/SUIVI_AUDIT",
                     "statut_pipeline": "PROUVE",
                     "signe_logique": 1,
-                    "synthese": self.m5.formater_audit(aud),
+                    "synthese": rediger_audit_m5_prose(aud),
                     "faits": [f"Sauts={len(aud.sauts_illegaux)}", f"AnglesMorts={len(aud.angles_morts)}"],
                     "data": {"sauts_illegaux": [s.code for s in aud.sauts_illegaux], "angles_morts": [a.code for a in aud.angles_morts]},
                 }
 
             if re.search(r"\b(?:contre[- ]exemples?|comment\s+(?:le\s+)?falsifier|comment\s+prouver\s+le\s+contraire)\b", q_low):
-                ce_txt = "\n".join(f"  • {ce}" for ce in aud.contre_exemples_minimaux)
+                ce_clean = [re.sub(r"^Contre-exemple\s+minimal\s+OBS\s*(?:\([^)]+\))?\s*:\s*", "", c).strip().rstrip(".") for c in aud.contre_exemples_minimaux]
                 return {
                     "mode": "ISA_V3/SUIVI_POPPER",
                     "statut_pipeline": "PROUVE",
                     "signe_logique": 1,
-                    "synthese": f"🧪 **Contre-exemple(s) minimal(aux) sur le texte en mémoire (0 token)** :\n{ce_txt}",
+                    "synthese": "Pour falsifier ou mettre à l'épreuve ce texte, voici les vérifications minimales à faire : " + " ; ou encore ".join(ce_clean) + ".",
                     "faits": aud.contre_exemples_minimaux[:2],
                     "data": {"contre_exemples": aud.contre_exemples_minimaux},
                 }
 
             if re.search(r"\b(?:quelles?\s+sont\s+les\s+sources?|qui\s+parle|qui\s+affirme|sources?\s+citees?)\b", q_low):
                 if aud.sources_citees:
-                    sc_txt = "\n".join(f"  • `{s['source']}` [`{s['statut']}`] → « {s['enonce']} »" for s in aud.sources_citees)
+                    src_l = []
+                    for s in aud.sources_citees:
+                        role = "qui est ici juge et partie" if "JUGE_ET_PARTIE" in s.get("statut", "") else "citée comme source externe"
+                        src_l.append(f"{s['source']} ({role}), à propos de « {s['enonce']} »")
+                    prose_src = "Dans ce texte, on retrouve " + " ; ainsi que ".join(src_l) + "."
                 else:
-                    sc_txt = "  • Aucune source externe citée (tout est affirmé directement par l'auteur)."
+                    prose_src = "Aucune source externe n'est citée dans ce passage : tout y est affirmé directement par l'auteur."
                 return {
                     "mode": "ISA_V3/SUIVI_SOURCES",
                     "statut_pipeline": "PROUVE",
                     "signe_logique": 1,
-                    "synthese": f"🗣️ **Sources & polyphonie du texte en mémoire (0 token)** :\n{sc_txt}",
+                    "synthese": prose_src,
                     "faits": [s["source"] for s in aud.sources_citees],
                     "data": {"sources_citees": aud.sources_citees},
                 }

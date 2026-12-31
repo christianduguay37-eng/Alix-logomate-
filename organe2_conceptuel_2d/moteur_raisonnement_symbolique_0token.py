@@ -901,6 +901,13 @@ class MoteurRaisonnementSymbolique0Token:
         ql = q.lower()
 
         # 1. Table de vérité / tautologie / validité directe : "vérifie logique : P -> Q ; P / Q" ou "tautologie : P | ~P"
+        from cerveau_raisonnement.prose_raisonnement_0token import (
+            rediger_derivee_prose,
+            rediger_equation_prose,
+            rediger_factorisation_prose,
+            rediger_logique_prose,
+            rediger_table_verite_prose,
+        )
         m_log = re.match(r"^(?:logique|tautologie|verifie\s+la\s+formule|table\s+de\s+verite)\s*[:\-]\s*(.+)$", q, re.I)
         if m_log:
             body = m_log.group(1).strip()
@@ -910,11 +917,7 @@ class MoteurRaisonnementSymbolique0Token:
                 conc = _parse_prop(parts[-1].strip())
                 if prems and conc is not None:
                     ok, ce = verifier_consecution_prop(prems, conc)
-                    rep = (
-                        f"⚖️ **Logique formelle 0-token** : déduction **VALIDE** (`{parts[0].strip()} ⊨ {parts[-1].strip()}` vérifiée sur toute la table de vérité)."
-                        if ok
-                        else f"⚖️ **Logique formelle 0-token** : déduction **INVALIDE** — contre-exemple exact : `{ce}`."
-                    )
+                    rep = rediger_logique_prose(parts[0].strip(), parts[-1].strip(), ok, ce)
                     return {
                         "mode": "RAISONNEMENT_SYMBOLIQUE/LOGIQUE_FORMELLE",
                         "statut_pipeline": "PROUVE" if ok else "REFUTE",
@@ -925,7 +928,7 @@ class MoteurRaisonnementSymbolique0Token:
             ast_f = _parse_prop(body)
             if ast_f is not None:
                 cls = classifier_formule_prop(ast_f)
-                rep = f"⚖️ **Logique formelle 0-token** : la formule `{body}` est classée **`{cls}`** par table de vérité exhaustive."
+                rep = rediger_table_verite_prose(body, cls)
                 return {
                     "mode": "RAISONNEMENT_SYMBOLIQUE/TABLE_VERITE",
                     "statut_pipeline": "REFUTE" if cls == "CONTRADICTION" else "PROUVE",
@@ -943,7 +946,7 @@ class MoteurRaisonnementSymbolique0Token:
                 syms = sorted(list((lhs - rhs).free_symbols), key=lambda s: s.name)
                 if len(syms) == 1:
                     sols = sp.solve(sp.Eq(lhs, rhs), syms[0])
-                    rep = f"🧮 **Calcul symbolique exact (0 token)** : `{lhs} = {rhs}` ⇒ `{syms[0]} ∈ {sols}`."
+                    rep = rediger_equation_prose(lhs, rhs, syms[0], sols)
                     return {
                         "mode": "RAISONNEMENT_SYMBOLIQUE/EQUATION",
                         "statut_pipeline": "PROUVE",
@@ -958,7 +961,7 @@ class MoteurRaisonnementSymbolique0Token:
             if ex is not None:
                 x = sp.Symbol("x")
                 d = sp.simplify(sp.diff(ex, x))
-                rep = f"🧮 **Calcul symbolique exact (0 token)** : `d/dx ({ex}) = {d}`."
+                rep = rediger_derivee_prose(ex, d)
                 return {
                     "mode": "RAISONNEMENT_SYMBOLIQUE/DERIVEE",
                     "statut_pipeline": "PROUVE",
@@ -972,7 +975,7 @@ class MoteurRaisonnementSymbolique0Token:
             n_val = int(m_fac.group(1))
             facs = sp.factorint(n_val)
             fac_str = " × ".join(f"{p}^{e}" if e > 1 else str(p) for p, e in sorted(facs.items()))
-            rep = f"🧮 **Arithmétique exacte (0 token)** : `{n_val} = {fac_str}`."
+            rep = rediger_factorisation_prose(n_val, fac_str)
             return {
                 "mode": "RAISONNEMENT_SYMBOLIQUE/FACTORISATION",
                 "statut_pipeline": "PROUVE",

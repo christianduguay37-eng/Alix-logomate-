@@ -536,8 +536,8 @@ def main() -> int:
     r_free_eq = msym.executer_demande_libre("résous 2x + 5 = 17")
     r_free_log = msym.executer_demande_libre("logique : P -> Q ; ~Q / ~P")
     check(
-        "Sym 7 : Conversation libre Alix (résous équation + logique formelle 0-token)",
-        r_free_eq is not None and "[6]" in r_free_eq["synthese"] and r_free_log is not None and "VALIDE" in r_free_log["synthese"],
+        "Sym 7 : Conversation libre Alix en prose (résous équation + logique formelle 0-token)",
+        r_free_eq is not None and "x = 6" in r_free_eq["synthese"] and r_free_log is not None and "valide" in r_free_log["synthese"].lower(),
         f"eq={r_free_eq['synthese'] if r_free_eq else None}",
     )
 
@@ -584,17 +584,20 @@ def main() -> int:
             str(r_int["data"]["leviers"] if r_int else None),
         )
 
-        # 5. Pont multi-sauts hybride 100 % C: (congélateur -> solide en 3 sauts)
+        # 5. Pont multi-sauts hybride 100 % C: en prose FR (congélateur -> refroidissement -> gel -> état solide)
         r_pont = pont_c.executer_demande_conversation("Quel est le lien entre congélateur et solide ?")
         check(
-            "EWLD 5 : Liaison multi-sauts hybride 100 % C: (congélateur -> cooling -> freezing -> solide)",
-            r_pont is not None and "cooling" in r_pont["synthese"] and "freezing" in r_pont["synthese"],
-            str(r_pont["faits"] if r_pont else None),
+            "EWLD 5 : Liaison multi-sauts hybride 100 % C: en prose FR (congélateur -> refroidissement -> gel -> état solide)",
+            r_pont is not None
+            and "refroidissement" in r_pont["synthese"].lower()
+            and "gel" in r_pont["synthese"].lower()
+            and "--[" not in r_pont["synthese"],
+            str(r_pont["synthese"] if r_pont else None),
         )
     finally:
         pont_c.close()
 
-    # 6. Liaison RÉELLE multi-sauts À TRAVERS LES FICHES 1M (OR + SEUIL) + Intervention depuis fiche OR !
+    # 6. Liaison RÉELLE multi-sauts À TRAVERS LES FICHES 1M (OR + SEUIL) + Intervention depuis fiche OR en prose !
     mem_1m = _HERE / "memoire"
     if mem_1m.exists():
         from mmap_conceptuel_2d import SubstratConceptuelMmap
@@ -604,18 +607,32 @@ def main() -> int:
             r_1m_bridge = pont_1m.executer_demande_conversation("Quel est le lien entre photosynthèse et lois de Newton ?")
             r_1m_int = pont_1m.executer_demande_conversation("Comment empêcher le biais de confirmation ?")
             check(
-                "EWLD 6 : Liaison réelle 2 sauts DANS les fiches 1M (photosynthèse -> thermodynamique -> Newton) + remède OR (Red-teaming)",
+                "EWLD 6 : Liaison réelle 2 sauts DANS les fiches 1M en prose (photosynthèse -> thermodynamique -> Newton) + remède OR",
                 (
                     r_1m_bridge is not None and r_1m_bridge["mode"] == "EWLD/PONT_FICHES_1M"
                     and r_1m_bridge["data"]["nb_fiches_1m"] >= 2
                     and "thermodynamique" in r_1m_bridge["synthese"].lower()
+                    and "--[" not in r_1m_bridge["synthese"]
                     and r_1m_int is not None and any("red-teaming" in x.lower() for x in r_1m_int["data"]["leviers"])
+                    and "red-teaming" in r_1m_int["synthese"].lower()
                 ),
-                f"bridge={r_1m_bridge['faits'] if r_1m_bridge else None} | int={r_1m_int['data']['leviers'] if r_1m_int else None}",
+                f"bridge={r_1m_bridge['synthese'][:120] if r_1m_bridge else None} | int={r_1m_int['synthese'][:120] if r_1m_int else None}",
             )
         finally:
             pont_1m.close()
             sub_1m.close()
+
+    # 7. Qualité prose M5 (zéro code interne MAJUSCULE ni flèche ASCII dans la réponse humaine)
+    r_prose_m5 = cx.auto_analyser_texte_libre(txt_auto)
+    check(
+        "Prose M5 : Audit Niveau 5 rédigé en vraie prose fluide (0 code interne, 0 flèche robotique)",
+        r_prose_m5 is not None
+        and "POST_HOC" not in r_prose_m5["synthese"]
+        and "GUILLOTINE_DE_HUME" not in r_prose_m5["synthese"]
+        and "BIAIS_SURVIE" not in r_prose_m5["synthese"]
+        and "biais de survie" in r_prose_m5["synthese"].lower(),
+        str(r_prose_m5["synthese"][:160] if r_prose_m5 else None),
+    )
 
     print("=" * 84)
     print(f"RÉSULTAT SUITE TDD JOUR 1 (ISA V3 · 5 CAS + MATRICES + FOCUS + N5-N6 + LIVE + SYM + EWLD) : {passed}/{total} PASS (0 token)")
