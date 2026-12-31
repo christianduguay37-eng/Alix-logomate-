@@ -720,6 +720,7 @@ class SubstratConceptuelMmap:
             n_new += 1
 
         if fiches_rows:
+            fiches_rows.sort(key=lambda r: r[0])
             self._conn.executemany(
                 """
                 INSERT OR IGNORE INTO fiches
@@ -730,13 +731,16 @@ class SubstratConceptuelMmap:
                 fiches_rows,
             )
         if aretes_rows:
+            aretes_rows.sort()
             self._conn.executemany(
                 "INSERT OR IGNORE INTO aretes_horizontales (src_id, relation, cible_norm, cible_raw, detail) VALUES (?, ?, ?, ?, ?)",
                 aretes_rows,
             )
         if tok_rows:
+            tok_rows.sort()
             self._conn.executemany("INSERT OR IGNORE INTO idx_tokens (tok, fiche_id) VALUES (?, ?)", tok_rows)
         if lsh_rows:
+            lsh_rows.sort()
             self._conn.executemany("INSERT OR IGNORE INTO idx_lsh (band, bval, fiche_id) VALUES (?, ?, ?)", lsh_rows)
         self._conn.commit()
         return {"new": n_new, "skipped": n_skip, "proteges_or": n_or_prot}
