@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Alix — Interface Simple</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div class="app">
+    <!-- EN-TÊTE MINIMALISTE (facile à enrichir : onglets, thèmes, boutons) -->
+    <header class="topbar">
+      <div class="brand">
+        <span class="dot" id="status-dot" title="Connexion locale"></span>
+        <h1>Alix</h1>
+        <span class="subtitle" id="status-summary">Chargement…</span>
+      </div>
+      <div class="actions">
+        <button id="btn-toggle-debug" class="btn-ghost" title="Afficher ou cacher les détails Double STRIC">
+          Détails : <span id="debug-state">off</span>
+        </button>
+        <button id="btn-reset" class="btn-ghost" title="Effacer la fenêtre de discussion (ne touche pas la mémoire)">
+          Nouveau fil
+        </button>
+      </div>
+    </header>
+
+    <!-- FIL DE CONVERSATION -->
+    <main class="chat" id="chat-log" aria-live="polite">
+      <div class="welcome" id="welcome-box">
+        <h2>Prête à discuter.</h2>
+        <p>
+          Interface légère 100 % locale sur <code>C:</code> (0 token). Pose une question, colle un texte à analyser,
+          demande un lien entre deux idées, ou clique sur <strong>Corriger</strong> sous une réponse pour lui apprendre une règle durable.
+        </p>
+        <!-- ZONE EXTENSION : ajoute tes raccourcis favoris ici -->
+        <div class="quick-prompts">
+          <button class="chip" data-prompt="Quels skills utilises-tu ?">Mes skills actifs</button>
+          <button class="chip" data-prompt="Bilan de ton évaluateur">Bilan évaluateur</button>
+          <button class="chip" data-prompt="Quel est le lien entre entropie et information ?">Lien entropie ↔ information</button>
+          <button class="chip" data-prompt="Mon char ne démarre pas mais les phares fonctionnent, quelle est la cause ?">Diagnostic causal</button>
+        </div>
+      </div>
+    </main>
+
+    <!-- ZONE DE SAISIE -->
+    <footer class="composer-wrap">
+      <form id="chat-form" class="composer">
+        <textarea
+          id="chat-input"
+          rows="1"
+          placeholder="Écris à Alix… (Entrée pour envoyer · Maj+Entrée pour nouvelle ligne)"
+          autocomplete="off"
+        ></textarea>
+        <button type="submit" id="btn-send" class="btn-primary">Envoyer</button>
+      </form>
+      <div class="footer-note" id="footer-stats">
+        100 % local · Double STRIC actif · 0 token
+      </div>
+    </footer>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
