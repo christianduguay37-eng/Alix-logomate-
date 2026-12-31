@@ -42,6 +42,7 @@ import sqlite3
 import sys
 import threading
 import time
+import urllib.request
 from typing import Callable, Dict, Iterator, List, Optional, Sequence, Set, Tuple
 
 import pyarrow.parquet as pq
@@ -239,6 +240,12 @@ def _extract_paragraph_title(raw_text: str) -> str:
 # PRODUCTEURS STREAMING HAUTE VITESSE (FAIBLE RAM · REPRISE PAR OFFSET)
 # ==============================================================================
 
+_DISAMBIG_WIKI = re.compile(
+    r"(?:may refer to\s*:|can refer to\s*:|peut d[eé]signer\s*:|page d['’]homonymie|renvoie vers plusieurs|is a disambiguation page)",
+    re.I,
+)
+
+
 def iter_wikipedia_parquet(path: pathlib.Path, cartouche: str, prov: str, dom_fr: str, start_row: int = 0) -> Iterator[Tuple[str, FicheConcept2D, int]]:
     if not path.exists():
         return
@@ -257,7 +264,9 @@ def iter_wikipedia_parquet(path: pathlib.Path, cartouche: str, prov: str, dom_fr
                 continue
             title = str(t or "").strip()
             txt = str(body or "").strip()
-            if len(title) < 2 or len(txt) < 40:
+            if len(title) < 2 or len(txt) < 80:
+                continue
+            if _DISAMBIG_WIKI.search(txt[:260]):
                 continue
             if ":" in title[:24] and re.match(
                 r"^(?:Cat[eé]gorie|Mod[eè]le|Fichier|Wikip[eé]dia|Portail|Aide|Projet|Annexe|Liste|Category|Template|File|Wikipedia|Portal|Help|List of):",
@@ -1308,9 +1317,301 @@ def run_web_equilibre(store_dir: pathlib.Path, cible_totale: int, passe: int = 1
         sub.close()
 
 
+# ==============================================================================
+# MODE 3 : WIKIMÉDIA PARQUET HAUTE VITESSE (FR + EN ENTRELACÉ -> 5M à 10M+ FICHES)
+# ==============================================================================
+
+def _download_parquet_resilient(url: str, dest: pathlib.Path, retries: int = 3) -> bool:
+    """Télécharge un shard Parquet officiel Wikimedia avec reprise/validation atomique."""
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = dest.with_suffix(".parquet.part")
+    for attempt in range(1, retries + 1):
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "AlixLogomate/2.0 (Sovereign Encyclopedia Engraver)"})
+            with urllib.request.urlopen(req, timeout=180) as resp:
+                expected = int(resp.headers.get("Content-Length") or "0")
+                got = 0
+                with tmp.open("wb") as fout:
+                    while True:
+                        chunk = resp.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        fout.write(chunk)
+                        got += len(chunk)
+            if expected > 0 and got < expected:
+                raise IOError(f"Téléchargement incomplet ({got}/{expected} octets)")
+            # Validation rapide du pied de fichier Parquet
+            pq.ParquetFile(tmp)
+            if dest.exists():
+                dest.unlink()
+            tmp.rename(dest)
+            return True
+        except Exception as exc:
+            print(f"  ⚠️ Essai {attempt}/{retries} échoué pour {dest.name}: {exc}", flush=True)
+            if tmp.exists():
+                try:
+                    tmp.unlink()
+                except Exception:
+                    pass
+            time.sleep(2.0 * attempt)
+    return False
+
+
+def run_wiki_stream_high_speed(
+    store_dir: pathlib.Path,
+    cible_totale: int,
+    batch_size: int = 20000,
+    reset_checkpoint: bool = False,
+) -> int:
+    """Grave les shards Parquet officiels Wikimedia (FR + EN entrelacés, page_id fondateurs en premier).
+
+    Couvre jusqu'à ~8,9 millions d'articles encyclopédiques (17 shards FR + 41 shards EN)
+    à ~300–600 fiches/s, sans aucune limite d'API ni spam médical, et supprime chaque shard
+    temporaire immédiatement après gravure pour garder le disque C: propre.
+    """
+    t0 = time.perf_counter()
+    ckpt_path = store_dir / "checkpoint_graveur_wiki_hv.json"
+    rapport_path = store_dir / "rapport_graveur_wiki_hv.json"
+    cache_dir = store_dir / "_cache_wiki_parquet"
+    cache_dir.mkdir(parents=True, exist_ok=True)
+
+    ckpt: Dict[str, int] = {}
+    if ckpt_path.exists() and not reset_checkpoint:
+        try:
+            ckpt = json.loads(ckpt_path.read_text(encoding="utf-8"))
+        except Exception:
+            ckpt = {}
+
+    # Récupérer les listes officielles de shards Parquet (17 FR + 41 EN)
+    def _fetch_urls(cfg: str) -> List[str]:
+        u = f"https://huggingface.co/api/datasets/wikimedia/wikipedia/parquet/{cfg}/train"
+        req = urllib.request.Request(u, headers={"User-Agent": "AlixLogomate/2.0"})
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return json.loads(r.read().decode("utf-8"))
+
+    fr_urls = _fetch_urls("20231101.fr")
+    en_urls = _fetch_urls("20231101.en")
+
+    # Plan entrelacé 50/50 EN + FR (skip FR shard 0 déjà 100 % gravé dans wikipedia_fr_coeur.parquet)
+    shard_plan: List[Tuple[str, str, str, str, str]] = []
+    max_len = max(len(en_urls), max(0, len(fr_urls) - 1))
+    for i in range(max_len):
+        if i < len(en_urls):
+            shard_plan.append((f"en_{i:02d}", en_urls[i], "web_wiki_en_equilibre", f"WIKIMEDIA_EN_S{i:02d}", "Encyclopédie Wikipédia EN"))
+        fr_idx = i + 1  # shard 0 FR déjà dans Palier B
+        if fr_idx < len(fr_urls):
+            shard_plan.append((f"fr_{fr_idx:02d}", fr_urls[fr_idx], "web_wiki_fr_equilibre", f"WIKIMEDIA_FR_S{fr_idx:02d}", "Encyclopédie Wikipédia FR"))
+
+    sub = SubstratConceptuelMmap(store_dir, dim=256, slots_per_shard=4096, lru_cap=2048)
+    for pragma in (
+        "PRAGMA synchronous = NORMAL",
+        "PRAGMA cache_size = -1048576",
+        "PRAGMA mmap_size = 8589934592",
+        "PRAGMA temp_store = MEMORY",
+        "PRAGMA journal_size_limit = 268435456",
+    ):
+        try:
+            sub._conn.execute(pragma)
+        except Exception:
+            pass
+
+    st_av = sub.stats()
+    total_avant = int(st_av["total_fiches_mpos"])
+    or_avant = int((st_av.get("par_tier") or {}).get("OR", 0))
+    cible_nouvelles = max(0, cible_totale - total_avant)
+
+    print("=" * 98)
+    print(
+        f"⚡ GRAVEUR WIKIMÉDIA PARQUET 0-TOKEN (FR + EN ENTRELACÉ · 100 % C:)\n"
+        f"   Départ : {total_avant:,} fiches ({or_avant} OR) -> Cible : {cible_totale:,} (+{cible_nouvelles:,}) | batch={batch_size:,}"
+    )
+    print("=" * 98, flush=True)
+    if cible_nouvelles <= 0:
+        print("Cible déjà atteinte ! Rien à graver.")
+        sub.close()
+        return 0
+
+    t_ded = time.perf_counter()
+    existing_fids: Set[bytes] = set()
+    existing_cnorms: Set[bytes] = set()
+    for fid, cnorm in sub._conn.execute("SELECT fiche_id, concept_norm FROM fiches"):
+        existing_fids.add(_h8(fid))
+        existing_cnorms.add(_h8(cnorm))
+    print(f"🔎 Index déduplication chargé ({len(existing_fids):,} clés en {time.perf_counter() - t_ded:.1f}s)", flush=True)
+
+    graves = 0
+    doublons = 0
+    proteges_or = 0
+    par_cart: Dict[str, int] = collections.defaultdict(int)
+    batch: List[Tuple[str, FicheConcept2D]] = []
+    next_log = 60000
+
+    def _flush() -> None:
+        nonlocal graves, proteges_or
+        if not batch:
+            return
+        res = sub.graver_lot_rapide_seuil(batch)
+        graves += int(res["new"])
+        proteges_or += int(res["proteges_or"])
+        for cart, _f in batch:
+            par_cart[cart] += 1
+        batch.clear()
+
+    def _save_state(statut: str, shard_courant: str) -> None:
+        dt = max(0.1, time.perf_counter() - t0)
+        rate = graves / dt
+        ckpt_path.write_text(json.dumps(ckpt, indent=2), encoding="utf-8")
+        rep = {
+            "statut": statut,
+            "mode": "wiki-stream",
+            "shard_courant": shard_courant,
+            "total_avant": total_avant,
+            "total_actuel": total_avant + graves,
+            "graves_nouvelles": graves,
+            "cible_totale": cible_totale,
+            "doublons_evites": doublons,
+            "proteges_or": proteges_or,
+            "shards_mpos": sub.mem_pos.n_shards,
+            "debit_fiches_par_sec": round(rate, 1),
+            "elapsed_s": round(dt, 1),
+            "par_cartouche": dict(sorted(par_cart.items(), key=lambda kv: -kv[1])),
+        }
+        rapport_path.write_text(json.dumps(rep, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    # Préchargement asynchrone du shard suivant pendant la gravure du shard courant
+    pending_shards = [item for item in shard_plan if int(ckpt.get(item[0], 0)) != -1]
+    prefetch_threads: Dict[str, threading.Thread] = {}
+
+    def _start_prefetch(idx_in_pending: int) -> None:
+        if idx_in_pending >= len(pending_shards):
+            return
+        s_key, s_url, *_ = pending_shards[idx_in_pending]
+        dest = cache_dir / f"{s_key}.parquet"
+        if dest.exists() or s_key in prefetch_threads:
+            return
+        th = threading.Thread(target=_download_parquet_resilient, args=(s_url, dest), name=f"dl_{s_key}", daemon=True)
+        prefetch_threads[s_key] = th
+        th.start()
+
+    try:
+        for p_idx, (s_key, s_url, cart, prov, dom_fr) in enumerate(pending_shards):
+            if graves >= cible_nouvelles:
+                break
+            start_off = int(ckpt.get(s_key, 0))
+            local_pq = cache_dir / f"{s_key}.parquet"
+            # S'assurer que le shard courant est prêt et lancer le préchargement du suivant
+            if s_key in prefetch_threads:
+                prefetch_threads[s_key].join()
+            if not local_pq.exists():
+                print(f"⬇️ Téléchargement shard `{s_key}`...", flush=True)
+                t_dl = time.perf_counter()
+                ok_dl = _download_parquet_resilient(s_url, local_pq)
+                if not ok_dl:
+                    print(f"  ⚠️ Shard `{s_key}` ignoré après échec téléchargement.", flush=True)
+                    continue
+                print(f"  ✓ `{s_key}` téléchargé ({local_pq.stat().st_size/1e6:.1f} Mo en {time.perf_counter() - t_dl:.1f}s)", flush=True)
+
+            # Précharger le prochain shard en parallèle pendant la gravure !
+            _start_prefetch(p_idx + 1)
+
+            t_src = time.perf_counter()
+            print(f"▶ Gravure shard `{s_key}` ({cart}, offset={start_off:,})...", flush=True)
+            src_added = 0
+            src_dup = 0
+            last_off = start_off
+            for c_name, fiche, new_off in iter_wikipedia_parquet(local_pq, cart, prov, dom_fr, start_off):
+                last_off = new_off
+                hfid = _h8(fiche.fiche_id)
+                hcn = _h8(norm_ascii(fiche.concept))
+                if hfid in existing_fids or hcn in existing_cnorms:
+                    doublons += 1
+                    src_dup += 1
+                    continue
+                existing_fids.add(hfid)
+                existing_cnorms.add(hcn)
+                batch.append((c_name, fiche))
+                src_added += 1
+
+                if len(batch) >= batch_size or (graves + len(batch) >= cible_nouvelles):
+                    _flush()
+                    ckpt[s_key] = last_off
+
+                if graves >= next_log:
+                    dt = max(0.1, time.perf_counter() - t0)
+                    rate = graves / dt
+                    eta_m = max(0.0, (cible_nouvelles - graves) / max(1.0, rate)) / 60.0
+                    print(
+                        f"  [+{graves:8,d}/{cible_nouvelles:,d}] TOTAL={total_avant + graves:9,d} "
+                        f"| {sub.mem_pos.n_shards:4d} shards | {rate:5.0f} f/s | ETA {eta_m:5.1f}m | shard={s_key}",
+                        flush=True,
+                    )
+                    _save_state("EN_COURS", s_key)
+                    next_log += 60000
+
+                if graves >= cible_nouvelles:
+                    break
+
+            _flush()
+            finished_shard = graves < cible_nouvelles
+            ckpt[s_key] = -1 if finished_shard else last_off
+            _save_state("EN_COURS", s_key)
+            dt_src = max(0.1, time.perf_counter() - t_src)
+            print(
+                f"  ✓ `{s_key}` : +{src_added:,} gravées ({src_dup:,} doublons) en {dt_src:.1f}s "
+                f"({src_added/dt_src:.0f} f/s) | TOTAL={total_avant + graves:,}",
+                flush=True,
+            )
+            # Nettoyer le shard temporaire une fois entièrement gravé (garde C: propre !)
+            if finished_shard and local_pq.exists():
+                try:
+                    local_pq.unlink()
+                except Exception:
+                    pass
+
+        _flush()
+        # Nettoyer tout fichier temporaire résiduel dans _cache_wiki_parquet si cible atteinte
+        if graves >= cible_nouvelles:
+            for th in prefetch_threads.values():
+                th.join(timeout=5.0)
+            for p_tmp in cache_dir.glob("*.parquet*"):
+                try:
+                    p_tmp.unlink()
+                except Exception:
+                    pass
+
+        print("🧹 Consolidation SQLite (ANALYZE + checkpoint WAL)...", flush=True)
+        try:
+            sub._conn.execute("ANALYZE")
+            sub._conn.execute("PRAGMA wal_checkpoint(TRUNCATE)")
+        except Exception:
+            pass
+
+        st_fin = sub.stats()
+        or_apres = int((st_fin.get("par_tier") or {}).get("OR", 0))
+        dt_tot = time.perf_counter() - t0
+        _save_state("TERMINE", "FIN")
+        print("=" * 98)
+        print(
+            f"🏆 GRAVURE WIKIMÉDIA HAUTE VITESSE TERMINÉE : +{graves:,} nouvelles fiches en {dt_tot:.1f}s ({graves/max(0.1,dt_tot):.0f} f/s)\n"
+            f"📦 Substrat C: vivant : {st_fin['total_fiches_mpos']:,} fiches ({st_fin['mmap_pos_shards']} shards .mmap) "
+            f"| OR={or_apres}/{or_avant} (intact={or_apres == or_avant}) | doublons évités={doublons:,}"
+        )
+        for k, v in sorted(par_cart.items(), key=lambda kv: -kv[1]):
+            print(f"     • {k:30s} : +{v:8,d}")
+        print("=" * 98, flush=True)
+        return 0
+    except KeyboardInterrupt:
+        _flush()
+        _save_state("INTERROMPU_PROPREMENT", "CTRL_C")
+        print("\n🌙 Interruption propre : checkpoint sauvegardé, zéro corruption.")
+        return 0
+    finally:
+        sub.close()
+
+
 def main() -> int:
-    ap = argparse.ArgumentParser(description="Graveur Haute Vitesse 0-Token d'Alix (Local Palier B + Web Rééquilibré).")
-    ap.add_argument("--mode", choices=("local", "web"), default="local")
+    ap = argparse.ArgumentParser(description="Graveur Haute Vitesse 0-Token d'Alix (Local Palier B + Wiki-Stream 5M–10M + Web API).")
+    ap.add_argument("--mode", choices=("local", "wiki-stream", "web"), default="local")
     ap.add_argument("--store-dir", type=pathlib.Path, default=DEFAULT_STORE)
     ap.add_argument("--cible-totale", type=int, default=3500000)
     ap.add_argument("--batch-size", type=int, default=16000)
@@ -1323,6 +1624,8 @@ def main() -> int:
         return run_smoke_test(n_per_source=200)
     if args.mode == "local":
         return run_local_high_speed(args.store_dir, args.cible_totale, args.batch_size, args.reset_checkpoint)
+    if args.mode == "wiki-stream":
+        return run_wiki_stream_high_speed(args.store_dir, args.cible_totale, max(16000, args.batch_size), args.reset_checkpoint)
     return run_web_equilibre(args.store_dir, args.cible_totale, passe=args.passe)
 
 

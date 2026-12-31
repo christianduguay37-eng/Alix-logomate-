@@ -86,17 +86,32 @@ _FR_MARKERS = frozenset({"le", "la", "les", "des", "une", "est", "sont", "dans",
 
 _ENCYCLO_EN_CARTS = (
     "web_wiki_en_div_live",
+    "web_wiki_en_equilibre",
     "web_grokipedia_live",
     "web_sep_plato_live",
     "web_stackexchange_live",
     "web_github_live",
+    "cathedrale_wiki_simple_en",
+    "cathedrale_openstax",
+    "cathedrale_manuels_logique",
+    "cathedrale_openphi",
+    "cathedrale_scienceqa",
+    "cathedrale_generics",
+    "cathedrale_atomic_quotidien",
+    "cathedrale_mit_ocw",
+    "cathedrale_botanique_pfaf",
+    "web_openalex_general",
 )
 _ENCYCLO_FR_CARTS = (
     "web_wiki_fr_div_live",
+    "web_wiki_fr_equilibre",
     "web_wiki_vital_live",
+    "web_wiktionary_fr_live",
     "web_wikiversity_fr_live",
     "web_wikibooks_fr_live",
     "web_mdn_fr_live",
+    "cathedrale_wiki_fr",
+    "web_openalex_fr",
 )
 _FR_PAPER_CARTS = ("web_hal_fr_live",)
 
@@ -182,8 +197,13 @@ def load_benchmark_items(bench_dir: pathlib.Path, max_per_bench: int) -> List[Tu
         ("MMLU College Biology", "mmlu_college_biology.parquet", "mmlu"),
         ("MMLU HS Chemistry", "mmlu_hs_chemistry.parquet", "mmlu"),
         ("MMLU College CS", "mmlu_college_cs.parquet", "mmlu"),
+        ("MMLU HS CS", "mmlu_hs_cs.parquet", "mmlu"),
         ("MMLU Philosophy", "mmlu_philosophy.parquet", "mmlu"),
+        ("MMLU Sociology", "mmlu_sociology.parquet", "mmlu"),
+        ("MMLU Formal Logic", "mmlu_formal_logic.parquet", "mmlu"),
         ("MMLU HS Physics", "mmlu_hs_physics.parquet", "mmlu"),
+        ("MMLU HS Math", "mmlu_hs_math.parquet", "mmlu"),
+        ("MMLU HS Statistics", "mmlu_hs_statistics.parquet", "mmlu"),
         ("TruthfulQA MC1", "truthfulqa_mc_validation.parquet", "tqa"),
     ]
     loaded: List[Tuple[str, str, List[dict]]] = []
@@ -236,14 +256,14 @@ def load_benchmark_items(bench_dir: pathlib.Path, max_per_bench: int) -> List[Tu
 class EvaluateurPublicAlix0Token:
     """Moteur d'évaluation QCM 100 % 0-Token directement branché sur les 1 000 543 fiches d'Alix."""
 
-    def __init__(self, mem_dir: pathlib.Path, max_posting_df: int = 16000):
+    def __init__(self, mem_dir: pathlib.Path, max_posting_df: int = 0):
         t0 = time.perf_counter()
         self.sub = SubstratConceptuelMmap(mem_dir, lru_cap=2048)
         self.boot_ms = (time.perf_counter() - t0) * 1000.0
         self.n_fiches = max(1, self.sub.count_fiches())
         self.n_shards = int(self.sub.mem_pos.n_shards)
         self.n_or = len(self.sub._validated_fids)
-        self.max_posting_df = int(max_posting_df)
+        self.max_posting_df = int(max_posting_df) if max_posting_df > 0 else min(45000, max(16000, int(0.015 * self.n_fiches)))
         self.pont_autonome = PontRaisonnementAutonome()
         self.cortex_isa = CortexISAV3()
 
