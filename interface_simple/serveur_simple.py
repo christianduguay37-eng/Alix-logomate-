@@ -19,12 +19,23 @@ import argparse
 import json
 import mimetypes
 import pathlib
+import queue
+import socket
 import sys
 import threading
 import time
+import traceback
 import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from typing import Any, Dict, Optional
+from typing import Any, Callable, Dict, Optional, Tuple
+
+# Force UTF-8 sans crash sur console Windows CP850/CP1252
+for _stream in (sys.stdout, sys.stderr):
+    if hasattr(_stream, "reconfigure"):
+        try:
+            _stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
 
 _HERE = pathlib.Path(__file__).resolve().parent
 _REPO_ROOT = _HERE.parent
@@ -132,7 +143,84 @@ class AlixSimpleBackend:
             return {"ok": True}
 
 
-def make_handler(backend: AlixSimpleBackend, static_dir: pathlib.Path):
+class AlixThreadSafeProxy:
+    """Exécute la création et tous les appels d'AlixSimpleBackend sur UN SEUL thread dédié.
+
+    Indispensable sous ThreadingHTTPServer : toutes les connexions SQLite (substrat 5M,
+    évaluateur anti-récidive, Traducteur_Sens, etc.) sont créées et interrogées sur le
+    même thread OS — zéro `sqlite3.ProgrammingError`, zéro concurrence SQLite.
+    """
+
+    def __init__(self, mem_dir: pathlib.Path = DEFAULT_MEM_DIR) -> None:
+        self._mem_dir = pathlib.Path(mem_dir)
+        self._q: "queue.Queue[Optional[Tuple[Callable[[AlixSimpleBackend], Any], queue.Queue]]]" = queue.Queue()
+        self._ready: "queue.Queue[Tuple[bool, Any]]" = queue.Queue()
+        self._thread = threading.Thread(target=self._loop, name="AlixOwnerThread", daemon=True)
+        self._thread.start()
+        ok, payload = self._ready.get()
+        if not ok:
+            raise payload
+
+    def _loop(self) -> None:
+        backend: Optional[AlixSimpleBackend] = None
+        try:
+            backend = AlixSimpleBackend(self._mem_dir)
+            self._ready.put((True, None))
+        except Exception as exc:
+            self._ready.put((False, exc))
+            return
+        try:
+            while True:
+                item = self._q.get()
+                if item is None:
+                    break
+                fn, resp_q = item
+                try:
+                    resp_q.put((True, fn(backend)))
+                except Exception as exc:
+                    traceback.print_exc()
+                    resp_q.put((False, exc))
+        finally:
+            if backend is not None:
+                try:
+                    backend.close()
+                except Exception:
+                    pass
+
+    def _call(self, fn: Callable[[AlixSimpleBackend], Any]) -> Any:
+        resp_q: "queue.Queue[Tuple[bool, Any]]" = queue.Queue(maxsize=1)
+        self._q.put((fn, resp_q))
+        ok, payload = resp_q.get()
+        if not ok:
+            raise payload
+        return payload
+
+    def status(self) -> Dict[str, Any]:
+        return self._call(lambda b: b.status())
+
+    def chat(self, message: str) -> Dict[str, Any]:
+        return self._call(lambda b: b.chat(message))
+
+    def corriger(
+        self,
+        question: str,
+        mauvaise_reponse: str,
+        correction: str,
+        fiche_id: str = "",
+        concept: str = "",
+    ) -> Dict[str, Any]:
+        return self._call(lambda b: b.corriger(question, mauvaise_reponse, correction, fiche_id, concept))
+
+    def reset_contexte(self) -> Dict[str, Any]:
+        return self._call(lambda b: b.reset_contexte())
+
+    def close(self) -> None:
+        if self._thread.is_alive():
+            self._q.put(None)
+            self._thread.join(timeout=5.0)
+
+
+def make_handler(backend: Any, static_dir: pathlib.Path):
     class SimpleHandler(BaseHTTPRequestHandler):
         def log_message(self, fmt: str, *args: Any) -> None:
             # Logs propres et compacts
@@ -161,10 +249,17 @@ def make_handler(backend: AlixSimpleBackend, static_dir: pathlib.Path):
         def do_GET(self) -> None:
             path = self.path.split("?", 1)[0]
             if path == "/api/status":
-                self._send_json(backend.status())
+                try:
+                    self._send_json(backend.status())
+                except Exception as exc:
+                    traceback.print_exc()
+                    self._send_json({"ok": False, "erreur": f"Erreur statut : {exc}"}, code=500)
                 return
 
-            rel = "index.html" if path in ("/", "") else path.lstrip("/")
+            if path == "/favicon.ico":
+                rel = "alix_icon.ico"
+            else:
+                rel = "index.html" if path in ("/", "") else path.lstrip("/")
             if ".." in rel or "/" in rel or "\\" in rel:
                 self.send_error(403, "Chemin interdit")
                 return
@@ -173,9 +268,16 @@ def make_handler(backend: AlixSimpleBackend, static_dir: pathlib.Path):
                 self.send_error(404, "Fichier introuvable")
                 return
             ctype, _ = mimetypes.guess_type(str(fpath))
+            if rel.endswith(".ico"):
+                ctype = "image/x-icon"
+            ctype = ctype or "application/octet-stream"
+            if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):
+                ctype_header = f"{ctype}; charset=utf-8"
+            else:
+                ctype_header = ctype
             data = fpath.read_bytes()
             self.send_response(200)
-            self.send_header("Content-Type", f"{ctype or 'application/octet-stream'}; charset=utf-8")
+            self.send_header("Content-Type", ctype_header)
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-cache")
             self.end_headers()
@@ -184,26 +286,44 @@ def make_handler(backend: AlixSimpleBackend, static_dir: pathlib.Path):
         def do_POST(self) -> None:
             path = self.path.split("?", 1)[0]
             body = self._read_json()
-            if path == "/api/chat":
-                self._send_json(backend.chat(str(body.get("message") or "")))
-                return
-            if path == "/api/corriger":
-                self._send_json(
-                    backend.corriger(
-                        question=str(body.get("question") or ""),
-                        mauvaise_reponse=str(body.get("mauvaise_reponse") or ""),
-                        correction=str(body.get("correction") or ""),
-                        fiche_id=str(body.get("fiche_id") or ""),
-                        concept=str(body.get("concept") or ""),
+            try:
+                if path == "/api/chat":
+                    self._send_json(backend.chat(str(body.get("message") or "")))
+                    return
+                if path == "/api/corriger":
+                    self._send_json(
+                        backend.corriger(
+                            question=str(body.get("question") or ""),
+                            mauvaise_reponse=str(body.get("mauvaise_reponse") or ""),
+                            correction=str(body.get("correction") or ""),
+                            fiche_id=str(body.get("fiche_id") or ""),
+                            concept=str(body.get("concept") or ""),
+                        )
                     )
-                )
-                return
-            if path == "/api/reset":
-                self._send_json(backend.reset_contexte())
-                return
-            self.send_error(404, "Endpoint inconnu")
+                    return
+                if path == "/api/reset":
+                    self._send_json(backend.reset_contexte())
+                    return
+                self.send_error(404, "Endpoint inconnu")
+            except Exception as exc:
+                traceback.print_exc()
+                self._send_json({"ok": False, "erreur": f"Erreur interne Alix : {exc}"}, code=500)
 
     return SimpleHandler
+
+
+class AlixHTTPServer(ThreadingHTTPServer):
+    # Windows SO_REUSEADDR autorise 2 serveurs sur le meme port -> desactiver pour mono-instance stricte
+    allow_reuse_address = False
+    daemon_threads = True
+
+
+def _port_deja_actif(host: str, port: int) -> bool:
+    try:
+        with socket.create_connection((host, port), timeout=0.35):
+            return True
+    except OSError:
+        return False
 
 
 def main() -> int:
@@ -212,38 +332,54 @@ def main() -> int:
     ap.add_argument("--port", type=int, default=8787)
     ap.add_argument("--mem-dir", type=pathlib.Path, default=DEFAULT_MEM_DIR)
     ap.add_argument("--open-browser", action="store_true")
+    ap.add_argument("--check-only", action="store_true", help="Charge Alix, verifie le statut, puis quitte.")
     args = ap.parse_args()
 
     url = f"http://{args.host}:{args.port}"
-    # Si le serveur tourne déjà sur ce port, réouvrir directement l'onglet au lieu de planter !
-    try:
-        server = ThreadingHTTPServer((args.host, args.port), make_handler(None, _HERE))  # type: ignore[arg-type]
-    except OSError:
-        print(f"ℹ️ Alix tourne déjà sur {url} — ouverture directe du navigateur.", flush=True)
+    # Si le serveur tourne deja sur ce port, reouvrir directement l'onglet au lieu de lancer un doublon
+    if not args.check_only and _port_deja_actif(args.host, args.port):
+        print(f"[Alix] Serveur deja actif sur {url} - ouverture directe du navigateur.", flush=True)
         if args.open_browser:
             webbrowser.open(url)
         return 0
 
-    print(f"⏳ Chargement d'Alix depuis {args.mem_dir}...", flush=True)
-    backend = AlixSimpleBackend(args.mem_dir)
-    server.RequestHandlerClass = make_handler(backend, _HERE)
-    st = backend.status()
-    print(
-        f"✅ Alix prête en {st['boot_ms']} ms | {st['fiches_totales']:,} fiches ({st['fiches_or']} OR) "
-        f"| {st['skills_actifs']} skills | 0 token\n"
-        f"🌐 Interface Simple : {url}",
-        flush=True,
-    )
-
-    if args.open_browser:
-        threading.Timer(0.6, lambda: webbrowser.open(url)).start()
+    backend: Optional[AlixThreadSafeProxy] = None
+    server: Optional[AlixHTTPServer] = None
     try:
+        print(f"[Alix] Chargement de la memoire locale depuis {args.mem_dir}...", flush=True)
+        backend = AlixThreadSafeProxy(args.mem_dir)
+        st = backend.status()
+        print(
+            f"[Alix] Prete en {st['boot_ms']} ms | {st['fiches_totales']:,} fiches ({st['fiches_or']} OR) "
+            f"| {st['skills_actifs']} skills | 0 token",
+            flush=True,
+        )
+        if args.check_only:
+            return 0
+
+        try:
+            server = AlixHTTPServer((args.host, args.port), make_handler(backend, _HERE))
+        except OSError:
+            print(f"[Alix] Port {args.port} deja occupe - ouverture directe de {url}.", flush=True)
+            if args.open_browser:
+                webbrowser.open(url)
+            return 0
+
+        print(f"[Alix] Interface Simple prete : {url}", flush=True)
+        print("[Alix] Laisse cette fenetre ouverte pendant la discussion (Ctrl+C pour fermer).", flush=True)
+        if args.open_browser:
+            threading.Timer(0.45, lambda: webbrowser.open(url)).start()
         server.serve_forever()
     except KeyboardInterrupt:
-        print("\n🌙 Fermeture propre du serveur Alix.", flush=True)
+        print("\n[Alix] Fermeture propre du serveur.", flush=True)
+    except Exception:
+        traceback.print_exc()
+        return 1
     finally:
-        server.server_close()
-        backend.close()
+        if server is not None:
+            server.server_close()
+        if backend is not None:
+            backend.close()
     return 0
 
 
