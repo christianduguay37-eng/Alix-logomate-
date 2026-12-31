@@ -67,6 +67,7 @@ class AuditMethodologique:
     angles_morts: List[AngleMort]
     contre_exemples_minimaux: List[str]
     compilation: ResultatCompilationISA
+    plan_paragraphes: List[Dict[str, str]] = field(default_factory=list)
 
 
 # ==============================================================================
@@ -130,6 +131,38 @@ _MID_POLYPHONIE_PAT = re.compile(
 # Extrapolation de périmètre / population (échantillon étroit / jeunes / autre région -> généralisation à un tout autre public)
 _PERIM_OBS_ETROIT = re.compile(r"\b(?:[eé]coles?\s+pilotes?|primaire|secondaire|adolescents?|enfants?|europ[eé]ennes?|souris|r[eé]gion|local(?:e|es)?)\b", re.I)
 _PERIM_NORM_LARGE = re.compile(r"\b(?:l'ensemble\s+des|tous\s+les|g[eé]n[eé]raliser|[eé]tendre\s+(?:cette\s+mesure|le\s+r[eè]glement)|c[eé]geps?|universit[eé]s?|adultes?|pays\s+entier|national(?:e)?)\b", re.I)
+
+# 4 détecteurs rhétoriques Niveau 5 (discours long, cadrage implicite & manipulation douce)
+_FAUX_DILEMME_PAT = re.compile(
+    r"\b((?:il\s+n'y\s+a\s+que\s+deux\s+(?:choix|options?|voies?|solutions?)|"
+    r"soit\s+(?:on|nous|vous|l'on)\s+[^.;!?]{4,65}\s+soit\s+[^.;!?]{4,65}|"
+    r"ou\s+bien\s+[^.;!?]{4,55}\s+ou\s+bien\s+[^.;!?]{4,55}|"
+    r"ceux\s+qui\s+(?:refusent|rejettent|s'opposent\s+[àa])\s+[^.;!?]{3,50}\s+(?:veulent|acceptent|favorisent|choisissent)\s+[^.;!?]{3,50}|"
+    r"either\s+we\s+[^.;!?]{4,55}\s+or\s+[^.;!?]{4,55}))",
+    re.IGNORECASE,
+)
+
+_APPEL_PEUR_PAT = re.compile(
+    r"\b((?:sinon\s+(?:ce\s+sera|c'est|nous\s+allons\s+vers)|sous\s+peine\s+de|faute\s+de\s+quoi)\s+[^.;!?]{0,35}"
+    r"(?:chaos|effondrement|catastrophe|ruine|faillite\s+totale|fin\s+de|d[eé]sastre|anarchie|destruction)|"
+    r"(?:m[eè]nera\s+in[eé]vitablement\s+[àa]\s+(?:la\s+ruine|la\s+catastrophe|l'effondrement|le\s+chaos)))",
+    re.IGNORECASE,
+)
+
+_CADRAGE_EMOTIONNEL_PAT = re.compile(
+    r"\b(scandaleu(?:x|se|ses)|honteu(?:x|se|ses)|catastrophiques?|d[eé]sastreu(?:x|se|ses)|"
+    r"miraculeu(?:x|se|ses)|inadmissibles?|monstrueu(?:x|se|ses)|criminel(?:le|s|les)?\s+de|"
+    r"absurdes?|ridicules?|irresponsables?)\b",
+    re.IGNORECASE,
+)
+
+_AUTORITE_VAGUE_PAT = re.compile(
+    r"\b((?:des\s+[eé]tudes\s+(?:montrent|prouvent|d[eé]montrent|indiquent)|"
+    r"de\s+nombreux\s+(?:experts?|sp[eé]cialistes?|chercheurs?|scientifiques?)\s+(?:estiment|affirment|disent|s'accordent)|"
+    r"tout\s+le\s+monde\s+sait\s+que|il\s+est\s+(?:bien\s+)?(?:connu|prouv[eé]|d[eé]montr[eé])\s+que|"
+    r"la\s+science\s+(?:dit|prouve)\s+que|studies\s+show\s+that|many\s+experts\s+agree\s+that))\b",
+    re.IGNORECASE,
+)
 
 _EQUI_DEF_PAT = re.compile(
     r"\b([a-zà-ÿ]{3,25})\s+(?:se\s+d[eé]finit\s+comme|d[eé]signe|signifie|est\s+d[eé]fini\s+comme|means|is\s+defined\s+as)\s+([^.;!?]{4,90})",
@@ -380,6 +413,72 @@ class CortexAuditMethodologique:
                 explication=f"Objectif formulé de façon non falsifiable (« {m_nf.group(0)} ») : aucune métrique ni seuil observable ne permettrait de constater l'échec de la mesure.",
             ))
 
+        # Angle mort 7 : Faux dilemme / polarisation binaire ("soit ... soit ...", "il n'y a que deux choix")
+        m_fd = _FAUX_DILEMME_PAT.search(clean)
+        if m_fd:
+            angles.append(AngleMort(
+                code="FAUX_DILEMME_POLARISATION",
+                extrait=m_fd.group(1)[:110],
+                explication=f"Faux dilemme / polarisation binaire (« {m_fd.group(1)[:85]} ») : réduit artificiellement l'espace des solutions à deux extrêmes en occultant les options intermédiaires.",
+            ))
+
+        # Angle mort 8 : Appel à la peur / catastrophisme sans probabilité ni scénario chiffré
+        m_ap = _APPEL_PEUR_PAT.search(clean)
+        if m_ap:
+            angles.append(AngleMort(
+                code="APPEL_PEUR_CATASTROPHISME",
+                extrait=m_ap.group(1)[:110],
+                explication=f"Appel à la peur / catastrophisme (« {m_ap.group(1)[:85]} ») : agite un scénario extrême sans estimer sa probabilité ni les garde-fous intermédiaires.",
+            ))
+
+        # Angle mort 9 : Cadrage émotionnel chargé (mots évaluatifs forts glissés dans l'argumentation)
+        em_hits = list(dict.fromkeys(m.group(1).lower() for m in _CADRAGE_EMOTIONNEL_PAT.finditer(clean)))
+        if em_hits:
+            angles.append(AngleMort(
+                code="CADRAGE_EMOTIONNEL_CHARGE",
+                extrait=", ".join(em_hits[:4]),
+                explication=f"Cadrage émotionnel chargé ({', '.join(em_hits[:4])}) : injecte un jugement affectif fort pour orienter le lecteur avant même la vérification des faits.",
+            ))
+
+        # Angle mort 10 : Autorité vague / source anonyme non vérifiable ("des études montrent", "tout le monde sait")
+        m_av = _AUTORITE_VAGUE_PAT.search(clean)
+        if m_av and not re.search(r"\b(?:19\d{2}|20\d{2}|etude\s+de\s+[A-Z]|universite\s+de|institut\s+|oms|insee|statistique\s+canada)\b", clean, re.I):
+            angles.append(AngleMort(
+                code="AUTORITE_VAGUE_ANONYME",
+                extrait=m_av.group(1)[:100],
+                explication=f"Autorité vague / anonyme (« {m_av.group(1)[:85]} ») : invoque des études ou experts non nommés, sans référence, date ni protocole vérifiable.",
+            ))
+
+        # --------------------------------------------------------------
+        # 3B. FIL ARGUMENTATIF MULTI-PARAGRAPHES (TEXTE LONG >= 2 PARAGRAPHES)
+        # --------------------------------------------------------------
+        raw_paras = [p.strip() for p in re.split(r"\n\s*\n+", (texte or "").strip()) if len(p.strip()) >= 25]
+        plan_paras: List[Dict[str, str]] = []
+        if len(raw_paras) >= 2:
+            for pi, ptxt in enumerate(raw_paras, 1):
+                p_clean = self.decodeur.decoder(ptxt).texte_normalise
+                p_comp = self.compilateur.compiler(p_clean)
+                st_counts: Dict[str, int] = {}
+                for fr in p_comp.frames:
+                    st_counts[fr.strate] = st_counts.get(fr.strate, 0) + 1
+                if "NORM" in st_counts:
+                    role_p = "PRESCRIPTION_NORM"
+                elif "EXT" in st_counts:
+                    role_p = "PROJECTION_EXT"
+                elif "MEC" in st_counts:
+                    role_p = "MECANISME_MEC"
+                elif "DEF" in st_counts:
+                    role_p = "DEFINITION_DEF"
+                else:
+                    role_p = "CONSTAT_OBS"
+                p_sents = [s.strip() for s in re.split(r"(?<=[.!?])\s+", p_clean) if s.strip()]
+                lead = p_sents[0][:145] if p_sents else p_clean[:145]
+                plan_paras.append({
+                    "para": f"§{pi}",
+                    "role": role_p,
+                    "resume": lead,
+                })
+
         # --------------------------------------------------------------
         # 4. GÉNÉRATEUR AUTOMATIQUE DE CONTRE-EXEMPLE MINIMAL (POPPER)
         # --------------------------------------------------------------
@@ -415,6 +514,7 @@ class CortexAuditMethodologique:
             angles_morts=angles,
             contre_exemples_minimaux=contre_ex,
             compilation=comp,
+            plan_paragraphes=plan_paras,
         )
 
     # ------------------------------------------------------------------
@@ -501,6 +601,10 @@ class CortexAuditMethodologique:
 
     def formater_audit(self, aud: AuditMethodologique) -> str:
         lines = ["🔬 **Audit Méthodologique ISA V3 (Niveau 5 → 6 · 0 token)**"]
+        if aud.plan_paragraphes:
+            lines.append(f"**0. Fil argumentatif multi-paragraphes ({len(aud.plan_paragraphes)} §)** :")
+            for pp in aud.plan_paragraphes:
+                lines.append(f"  • `{pp['para']}` [`{pp['role']}`] : {pp['resume']}")
         lines.append("**1. Strates épistémiques (OBS / DEF / MEC / EXT / NORM)** :")
         for sp in aud.strates_par_phrase:
             nt = f" — *{sp['note']}*" if sp["note"] else ""

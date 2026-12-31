@@ -446,8 +446,60 @@ def main() -> int:
         str(r_qc["data"]["statut_isa"] if r_qc else None),
     )
 
+    # ==================================================================
+    # TESTS UNITAIRES M5 NIVEAU 5 : TEXTE LONG MULTI-PARAGRAPHES + 4 DÉTECTEURS RHÉTORIQUES
+    # ==================================================================
+    # 18. Faux dilemme + Appel à la peur
+    aud_fd = m5.auditer(
+        "Il n'y a que deux choix : soit on adopte ce décret dès ce soir, soit la ville sombre. "
+        "Sinon ce sera le chaos et l'effondrement total de nos services."
+    )
+    a_fd = {a.code for a in aud_fd.angles_morts}
+    check(
+        "M5 Rhétorique N5 : FAUX_DILEMME_POLARISATION + APPEL_PEUR_CATASTROPHISME",
+        {"FAUX_DILEMME_POLARISATION", "APPEL_PEUR_CATASTROPHISME"} <= a_fd,
+        f"angles={sorted(a_fd)}",
+    )
+
+    # 19. Cadrage émotionnel chargé + Autorité vague anonyme (sans date/institution)
+    aud_em = m5.auditer(
+        "Des études montrent que cette réforme scandaleuse et catastrophique nuit aux familles. "
+        "Tout le monde sait que cette approche est absurde."
+    )
+    a_em = {a.code for a in aud_em.angles_morts}
+    check(
+        "M5 Rhétorique N5 : CADRAGE_EMOTIONNEL_CHARGE + AUTORITE_VAGUE_ANONYME",
+        {"CADRAGE_EMOTIONNEL_CHARGE", "AUTORITE_VAGUE_ANONYME"} <= a_em,
+        f"angles={sorted(a_em)}",
+    )
+
+    # 20. Anti-faux-positif sur autorité nommée et datée (ne doit PAS déclencher AUTORITE_VAGUE_ANONYME)
+    aud_cit = m5.auditer(
+        "Des études montrent selon Statistique Canada en 2024 une stabilité du taux de diplomation."
+    )
+    a_cit = {a.code for a in aud_cit.angles_morts}
+    check(
+        "M5 Anti-FP : source nommée + datée (Statistique Canada 2024) != AUTORITE_VAGUE_ANONYME",
+        "AUTORITE_VAGUE_ANONYME" not in a_cit,
+        f"angles={sorted(a_cit)}",
+    )
+
+    # 21. Texte long multi-paragraphes (3 §) -> fil argumentatif §1..§3 généré automatiquement
+    txt_long = (
+        "Les données régionales montrent une hausse de la fréquentation des bibliothèques depuis trois ans.\n\n"
+        "Selon l'association des libraires, les jeunes empruntent davantage d'essais scientifiques qu'en 2019.\n\n"
+        "Il devient donc urgent de doubler les horaires d'ouverture partout dans la province."
+    )
+    aud_long = m5.auditer(txt_long)
+    roles_long = [p["role"] for p in aud_long.plan_paragraphes]
+    check(
+        "M5 Texte long multi-paragraphes : fil argumentatif 3 § (OBS -> OBS -> NORM)",
+        len(aud_long.plan_paragraphes) == 3 and roles_long[-1] == "PRESCRIPTION_NORM",
+        f"roles={roles_long}",
+    )
+
     print("=" * 84)
-    print(f"RÉSULTAT SUITE TDD JOUR 1 (ISA V3 · 5 CAS-TORTURE + MATRICES + FOCUS + N5-N6 + LIVE) : {passed}/{total} PASS (0 token)")
+    print(f"RÉSULTAT SUITE TDD JOUR 1 (ISA V3 · 5 CAS-TORTURE + MATRICES + FOCUS + N5-N6 + LIVE + LONG) : {passed}/{total} PASS (0 token)")
     print("=" * 84)
     return 0 if passed == total else 1
 
