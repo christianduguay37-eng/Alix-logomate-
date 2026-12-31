@@ -39,10 +39,9 @@ if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
 from alix_2d_schema import norm_ascii
+from cerveau_raisonnement import PontRaisonnementAutonome
 from isa_v3 import CortexISAV3
-from isa_v3.m2_isa_frames import has_effective_negation
 from mmap_conceptuel_2d import SubstratConceptuelMmap, _STOPWORDS_FR
-from moteur_raisonnement_symbolique_0token import MoteurRaisonnementSymbolique0Token
 
 DEFAULT_MEM_DIR = _HERE / "memoire"
 DEFAULT_BENCH_DIR = pathlib.Path(r"D:\Cerveau_Alix_V4\benchmarks_officiels")
@@ -245,7 +244,7 @@ class EvaluateurPublicAlix0Token:
         self.n_shards = int(self.sub.mem_pos.n_shards)
         self.n_or = len(self.sub._validated_fids)
         self.max_posting_df = int(max_posting_df)
-        self.moteur_sym = MoteurRaisonnementSymbolique0Token()
+        self.pont_autonome = PontRaisonnementAutonome()
         self.cortex_isa = CortexISAV3()
 
         # Routage épistémique universel : encyclopédies / références vs articles de recherche étroits
@@ -289,6 +288,7 @@ class EvaluateurPublicAlix0Token:
             return 1.0
 
     def close(self) -> None:
+        self.pont_autonome.close()
         self.sub.close()
 
     def get_df(self, tok: str) -> int:
@@ -443,28 +443,31 @@ class EvaluateurPublicAlix0Token:
         choices: List[str],
         kind: str = "generic",
         raw_options: Optional[List[str]] = None,
+        subject_hint: str = "",
     ) -> dict:
-        """Évalue une question QCM sans voir la réponse. 100 % 0-token (Symbolique + ISA V3 + Substrat 1M)."""
+        """Évalue une question QCM sans voir la réponse. 100 % 0-token & 100 % autonome sur C:."""
         t0 = time.perf_counter()
         n_ch = len(choices)
 
         # --------------------------------------------------------------
-        # 0. Raisonnement symbolique exact (Logique formelle, FOL, SymPy Maths, Monotonie ISA V3)
+        # 0. Routage dynamique vers les 26 solveurs exacts sur C: selon le registre de l'énoncé
         # --------------------------------------------------------------
-        sym_choices = raw_options if (kind == "wino" and raw_options and len(raw_options) == 2) else choices
-        v_sym = self.moteur_sym.resoudre_qcm(question, sym_choices, kind=kind)
-        if v_sym is not None and v_sym.indice_choix is not None and 0 <= v_sym.indice_choix < n_ch:
+        v_auto = self.pont_autonome.resoudre_qcm_autonome(
+            question, choices, kind=kind, subject_hint=subject_hint, raw_options=raw_options
+        )
+        if v_auto is not None:
+            idx_a, conf_a, src_a = v_auto
             lat_ms = (time.perf_counter() - t0) * 1000.0
             scores_sym = [0.0] * n_ch
-            scores_sym[v_sym.indice_choix] = round(v_sym.confiance, 4)
+            scores_sym[idx_a] = round(conf_a, 4)
             return {
-                "pred": v_sym.indice_choix,
+                "pred": idx_a,
                 "scores": scores_sym,
-                "conf": round(v_sym.confiance, 4),
+                "conf": round(conf_a, 4),
                 "is_neg": False,
                 "mneg_hits": 0,
-                "top_concept": f"SYMBOLIQUE/{v_sym.domaine}",
-                "sym_domain": v_sym.domaine,
+                "top_concept": src_a,
+                "sym_domain": src_a,
                 "lat_ms": round(lat_ms, 2),
             }
 
@@ -643,10 +646,16 @@ class EvaluateurPublicAlix0Token:
                 pen_mneg[i] = 0.55
                 mneg_hits += 1
 
+        # Liaison causale & ConceptNet directe sur C: (3,45M arêtes)
+        s_graph = [
+            self.pont_autonome.graphe.score_liaison_qcm(q_toks, [t for t in c_toks_list[i] if t not in q_set])
+            for i in range(n_ch)
+        ]
+
         # Combinaison linéaire fixe (poids de premier principe, jamais ajustés sur les labels)
         is_neg = bool(_NEG_Q_PAT.search(question))
         raw_scores = [
-            0.40 * s_cooc[i] + 0.34 * s_fwd[i] + 0.26 * s_rev[i] - pen_mneg[i]
+            0.36 * s_cooc[i] + 0.30 * s_fwd[i] + 0.22 * s_rev[i] + 0.18 * s_graph[i] - pen_mneg[i]
             for i in range(n_ch)
         ]
         final_scores = [-s for s in raw_scores] if is_neg else list(raw_scores)

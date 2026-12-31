@@ -61,7 +61,7 @@ from mmap_conceptuel_2d import SubstratConceptuelMmap
 from moteur_agentif_th117 import MoteurAgentifTH117
 from moteur_analyse_discours_0token import AnalyseurDiscours0Token
 from isa_v3 import CortexISAV3
-from moteur_raisonnement_symbolique_0token import MoteurRaisonnementSymbolique0Token
+from cerveau_raisonnement import PontRaisonnementAutonome
 from moteur_exploration_innovation_0token import (
     ExplorateurInconnu0Token,
     MoteurInnovation6Paliers0Token,
@@ -294,7 +294,7 @@ class AlixLogomatePipeline:
         self.moteur_innovation_6p = MoteurInnovation6Paliers0Token()
         self.analyseur_discours = AnalyseurDiscours0Token()
         self.cortex_isa_v3 = CortexISAV3(ledger_path=self.substrat_2d.store_dir / "isa_v3_patches.jsonl")
-        self.moteur_symbolique = MoteurRaisonnementSymbolique0Token()
+        self.pont_raisonnement = PontRaisonnementAutonome()
 
         # Handles des organes Amont 0-token
         self._lmh_normalize = None
@@ -536,7 +536,7 @@ class AlixLogomatePipeline:
             "moteur_agentif_multietapes_th117": True,
             "analyseur_discours_comprehension_0token": True,
             "cortex_isa_v3_80primitives_karttunen": True,
-            "moteur_raisonnement_symbolique_0token": True,
+            "cerveau_raisonnement_autonome_C": self.pont_raisonnement.stats(),
             "memoire_procedurale_playbooks_mmap": self.memoire_procedurale is not None and self.memoire_procedurale.stats()["total_procedures"] > 0,
             "c_core_10_cartouches_dll": self._c_bridge is not None,
             "arborescence_v15_lazy": self._arbo_available,
@@ -578,8 +578,8 @@ class AlixLogomatePipeline:
 
         low_raw = raw_q.lower()
 
-        # 1A-bis0. Moteur de Raisonnement Symbolique 0-Token (Logique Formelle / Équations / Dérivées / Factorisation)
-        res_sym = self.moteur_symbolique.executer_demande_libre(raw_q)
+        # 1A-bis0. Cerveau de Raisonnement & Liaison Autonome sur C: (Logique, Maths, Ponts 3,45M arêtes causales/ConceptNet)
+        res_sym = self.pont_raisonnement.executer_demande_conversation(raw_q)
         if res_sym is not None:
             return PreuveAmont(
                 question_brute=raw_q,
