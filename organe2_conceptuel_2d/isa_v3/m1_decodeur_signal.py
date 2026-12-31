@@ -227,7 +227,8 @@ _ADJ_ADV_AFTER_CEST = {
     "difficile", "possible", "impossible", "logique", "normal", "juste", "exact", "certain",
     "evide", "evident", "sur", "sûr", "pareil", "meme", "même", "un", "une", "le", "la", "pas",
     "plus", "moins", "tres", "très", "trop", "deja", "déjà", "toujours", "jamais", "pourquoi",
-    "comment", "quand", "ici", "la", "là", "lui", "elle", "moi", "toi", "nous", "vous", "ca", "ça",
+    "comment", "quand", "quoi", "qui", "ou", "où", "combien", "tout", "rien", "tu", "comme",
+    "ici", "la", "là", "lui", "elle", "moi", "toi", "nous", "vous", "ca", "ça",
 }
 _VERBS_AFTER_CA = {
     "empeche", "empêche", "marche", "fonctionne", "prouve", "montre", "veut", "peut", "doit",

@@ -373,8 +373,81 @@ def main() -> int:
         f"sauts={sorted(s_gp)} angles={sorted(a_gp)}",
     )
 
+    # ==================================================================
+    # TESTS UNITAIRES DU BRANCHEMENT CONVERSATIONNEL DIRECT (SANS PRÉFIXE + MULTI-TOURS)
+    # ==================================================================
+    from isa_v3 import CortexISAV3
+    cx = CortexISAV3()
+
+    # 13. M1 homophone QC courant "ces quoi ..." -> "c'est quoi ..."
+    dec_qc_q = m1.decoder("ces quoi la thermodynamique ?")
+    check(
+        "M1 Homophone QC conversationnel ('ces quoi ...' -> 'c'est quoi ...')",
+        dec_qc_q.texte_normalise.lower().startswith("c'est quoi"),
+        dec_qc_q.texte_normalise,
+    )
+
+    # 14. Collage libre SANS PRÉFIXE d'un texte français -> audit M5 auto + mémorisation texte_actif
+    txt_auto = (
+        "Depuis l'interdiction des téléphones en classe dans douze écoles pilotes de la région, "
+        "la moyenne générale en mathématiques a grimpé de 9 points chez les élèves qui ont terminé le trimestre, "
+        "et les directions affirment qu'aucun élève n'a contesté le règlement. "
+        "Il devient donc urgent d'étendre cette mesure à l'ensemble des cégeps afin d'éradiquer l'échec scolaire."
+    )
+    r_auto = cx.auto_analyser_texte_libre(txt_auto)
+    check(
+        "Conversation directe : collage texte SANS préfixe -> audit M5 auto + texte mémorisé",
+        r_auto is not None and r_auto["mode"] == "ISA_V3/AUDIT_METHODOLOGIQUE_AUTO" and cx.texte_actif == txt_auto,
+        str(r_auto["mode"] if r_auto else None),
+    )
+
+    # 15. Suivi multi-tours : sources + hors-sujet non capturé + oubli explicite
+    r_src = cx.executer_demande("Quelles sont les sources citées ?")
+    r_hors = cx.executer_demande("Quelle est la vitesse de la lumière dans le vide ?")
+    r_oub = cx.executer_demande("Oublie le texte")
+    check(
+        "Conversation multi-tours : suivi sources + hors-sujet laissé au substrat 1M + 'Oublie le texte'",
+        (
+            r_src is not None and r_src["mode"] == "ISA_V3/SUIVI_SOURCES"
+            and r_hors is None
+            and r_oub is not None and cx.texte_actif is None
+        ),
+        f"src={r_src['mode'] if r_src else None} hors={r_hors} oub={cx.texte_actif}",
+    )
+
+    # 16. Texte + question inline SANS préfixe -> M4 répond + enchaînement multi-tours Karttunen/Irréel
+    r_in = cx.auto_analyser_texte_libre(
+        "Selon le vérificateur, la direction n'a pas cessé de retarder l'audit, "
+        "même si elle nie avoir empêché les inspecteurs d'accéder aux serveurs. "
+        "Si la direction avait publié le rapport en mars, l'amende aurait été évitée. "
+        "Les inspecteurs ont-ils accédé aux serveurs ?"
+    )
+    r_f1 = cx.executer_demande("Le rapport a-t-il été publié en mars ?")
+    r_f2 = cx.executer_demande("L'amende a-t-elle été évitée ?")
+    check(
+        "Conversation directe : texte + question SANS préfixe + 2 suivis multi-tours (INDETERMINE + 2x REFUTE)",
+        (
+            r_in is not None and r_in["data"]["statut_isa"] == "INDETERMINE"
+            and r_f1 is not None and r_f1["data"]["statut_isa"] == "VERIF_REFUTE"
+            and r_f2 is not None and r_f2["data"]["statut_isa"] == "VERIF_REFUTE"
+        ),
+        f"in={r_in['data']['statut_isa'] if r_in else None} f1={r_f1['data']['statut_isa'] if r_f1 else None} f2={r_f2['data']['statut_isa'] if r_f2 else None}",
+    )
+
+    # 17. Texte QC sale + question SANS préfixe -> M1 + M4 VERIF_REFUTE
+    r_qc = cx.auto_analyser_texte_libre(
+        "ces clair que le nouvo reglemnt proscri lusage du drone apres 21h , "
+        "sa empeche pas le monde desayer mais son presque tous pogner sans permis . "
+        "Peut-on légalement faire voler un drone à 22 h ?"
+    )
+    check(
+        "Conversation directe : texte QC sale + question SANS préfixe -> VERIF_REFUTE",
+        r_qc is not None and r_qc["data"]["statut_isa"] == "VERIF_REFUTE",
+        str(r_qc["data"]["statut_isa"] if r_qc else None),
+    )
+
     print("=" * 84)
-    print(f"RÉSULTAT SUITE TDD JOUR 1 (ISA V3 · 5 CAS-TORTURE + MATRICES + FOCUS + N5-N6) : {passed}/{total} PASS (0 token)")
+    print(f"RÉSULTAT SUITE TDD JOUR 1 (ISA V3 · 5 CAS-TORTURE + MATRICES + FOCUS + N5-N6 + LIVE) : {passed}/{total} PASS (0 token)")
     print("=" * 84)
     return 0 if passed == total else 1
 

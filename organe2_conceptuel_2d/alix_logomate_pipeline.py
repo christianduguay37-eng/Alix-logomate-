@@ -575,16 +575,18 @@ class AlixLogomatePipeline:
 
         low_raw = raw_q.lower()
 
-        # 1A-bis. Cortex ISA V3 (Modules 1..6 : Audit Niveau 5-6 + Arbitrage Multi-Sources) & Discours V2
-        res_v3 = self.cortex_isa_v3.executer_demande(raw_q)
+        # 1A-bis. Cortex ISA V3 Passe 1 (Audit naturel, Arbitrage Multi-Sources, Oubli & Suivi multi-tours sur texte en mémoire)
+        res_v3 = self.cortex_isa_v3.executer_demande(raw_q, analyseur_v2=self.analyseur_discours)
         if res_v3 is not None:
+            st_v3 = res_v3.get("statut_pipeline", "PROUVE")
+            sg_v3 = int(res_v3.get("signe_logique", 1))
             return PreuveAmont(
                 question_brute=raw_q,
                 question_normalisee=raw_q,
                 registre_qc="R2_BANC_DE_BOIS",
                 organe_source=res_v3["mode"],
-                statut="PROUVE",
-                signe_logique=1,
+                statut=st_v3,
+                signe_logique=sg_v3,
                 synthese_niveau0=res_v3["synthese"],
                 faits_prouves=res_v3.get("faits") or [],
                 alertes_lucifer=alertes_in,
@@ -611,30 +613,61 @@ class AlixLogomatePipeline:
                 details={"operationnel_verbatim": True, "discours_data": res_disc.get("data") or {}},
             )
 
+        # 1A-ter. Cortex ISA V3 Passe 2 (Capture naturelle SANS PRÉFIXE d'un texte collé seul ou texte + question)
+        res_v3_auto = self.cortex_isa_v3.auto_analyser_texte_libre(raw_q)
+        if res_v3_auto is not None:
+            st_v3 = res_v3_auto.get("statut_pipeline", "PROUVE")
+            sg_v3 = int(res_v3_auto.get("signe_logique", 1))
+            return PreuveAmont(
+                question_brute=raw_q,
+                question_normalisee=raw_q,
+                registre_qc="R2_BANC_DE_BOIS",
+                organe_source=res_v3_auto["mode"],
+                statut=st_v3,
+                signe_logique=sg_v3,
+                synthese_niveau0=res_v3_auto["synthese"],
+                faits_prouves=res_v3_auto.get("faits") or [],
+                alertes_lucifer=alertes_in,
+                elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                details={"operationnel_verbatim": True, "isa_v3_data": res_v3_auto.get("data") or {}},
+            )
+
         # 1A. Préfixes directs Bus / KSIL (`eco:`, `lean:`, `github:`, `def `, `smt:`, `stoich:`, `lmh:`...)
         # Court-circuite la normalisation QC qui altérerait le code ou les symboles formels !
         is_direct_formal_cmd = low_raw.startswith(_BUS_PREFIXES) or low_raw.startswith(_KSIL_PREFIXES) or (
             ("->" in raw_q or "=>" in raw_q) and ("," in raw_q or ";" in raw_q)
         )
 
-        q_norm = raw_q
+        # 1A-quater. M1 (Décodeur de Signal Brut ISA V3) branché devant TOUTES les entrées naturelles
+        # Nettoie les fautes, homophones grammaticaux (ces/sa/son) et mots collés AVANT LMH et la recherche 1M !
+        has_local_path = bool(re.search(r"[A-Za-z]:\\|/[a-zA-Z0-9_.-]+/", raw_q))
+        q_m1 = raw_q
+        m1_corrs: List[Dict[str, Any]] = []
+        if not is_direct_formal_cmd and not has_local_path:
+            dec_m1 = self.cortex_isa_v3.m1.decoder(raw_q)
+            if dec_m1.texte_normalise:
+                q_m1 = dec_m1.texte_normalise
+                m1_corrs = list(dec_m1.corrections)
+
+        q_norm = q_m1
         registre = "R2_BANC_DE_BOIS"
         if not is_direct_formal_cmd:
-            # 1B. Normalisation québécoise 0-LLM (LMH-Cosmos)
+            # 1B. Normalisation québécoise 0-LLM (LMH-Cosmos) sur l'entrée déjà nettoyée par M1
             if self._lmh_normalize is not None:
-                nr = self._lmh_normalize(raw_q)
+                nr = self._lmh_normalize(q_m1)
                 registre = nr.detected_register.name
                 if nr.status == "AMBIGUOUS_INPUT":
                     # Lever les fausses ambiguïtés QC grammaticalement non ambiguës :
                     #   1) "plus <adj> (que)" (comparatif +P) ou "ne/n' ... plus" (négation ¬P explicite)
                     #   2) "<préposition ou verbe> sa <nom>" -> 100 % possessif ("sa"), jamais pronom ("ça")
                     amb_toks = [a.token.lower() for a in nr.ambiguous_tokens]
+                    low_m1 = q_m1.lower()
                     is_clear_comparative_plus = (
                         amb_toks == ["plus"]
                         and bool(
                             re.search(
                                 r"\b(?:est|sont|etait|était|sera|soit|semble|devient|reste|le|la|les|beaucoup|bien|encore|liquide|fluide|objet|systeme|système|modele|modèle|moteur|cache|disque|freine|roule|chauffe|dissout|produit)\s+plus\s+[a-zà-ÿ]{3,}|\bplus\s+[a-zà-ÿ]{3,}\s+(?:que\b|qu')|(?:\bne\s+|\bn')[a-zà-ÿ' ]{1,18}\bplus\b",
-                                low_raw,
+                                low_m1,
                             )
                         )
                     )
@@ -643,7 +676,7 @@ class AlixLogomatePipeline:
                         and bool(
                             re.search(
                                 r"\b(?:sur|dans|avec|pour|de|a|à|par|sans|contre|vers|sous|selon|malgre|malgré|pourquoi|sortir|prendre|garder|perdre|montrer|laisser|proteger|protéger|payer|vendre|changer|verifier|vérifier|suivre|reduire|réduire|augmenter|doubler|couper|fermer|ouvrir|tenir|donner|mettre|faire)\s+sa\s+[a-zà-ÿ]{3,}|\bsa\s+propre\s+[a-zà-ÿ]{3,}",
-                                low_raw,
+                                low_m1,
                             )
                         )
                     )
@@ -660,13 +693,13 @@ class AlixLogomatePipeline:
                             alertes_lucifer=alertes_in,
                             elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
                         )
-                    q_norm = raw_q
+                    q_norm = q_m1
                 else:
-                    q_norm = nr.normalized_text or raw_q
+                    q_norm = nr.normalized_text or q_m1
 
             # 1C. Détection honnête hors-noyau (ironie / contrefactuel / focus)
             if self._lmh_out_of_core is not None:
-                ooc = self._lmh_out_of_core(raw_q)
+                ooc = self._lmh_out_of_core(q_m1)
                 if ooc is not None:
                     return PreuveAmont(
                         question_brute=raw_q,
