@@ -39,7 +39,10 @@ if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
 from alix_2d_schema import norm_ascii
+from isa_v3 import CortexISAV3
+from isa_v3.m2_isa_frames import has_effective_negation
 from mmap_conceptuel_2d import SubstratConceptuelMmap, _STOPWORDS_FR
+from moteur_raisonnement_symbolique_0token import MoteurRaisonnementSymbolique0Token
 
 DEFAULT_MEM_DIR = _HERE / "memoire"
 DEFAULT_BENCH_DIR = pathlib.Path(r"D:\Cerveau_Alix_V4\benchmarks_officiels")
@@ -242,6 +245,8 @@ class EvaluateurPublicAlix0Token:
         self.n_shards = int(self.sub.mem_pos.n_shards)
         self.n_or = len(self.sub._validated_fids)
         self.max_posting_df = int(max_posting_df)
+        self.moteur_sym = MoteurRaisonnementSymbolique0Token()
+        self.cortex_isa = CortexISAV3()
 
         # Routage épistémique universel : encyclopédies / références vs articles de recherche étroits
         ph_en = ",".join("?" for _ in _ENCYCLO_EN_CARTS)
@@ -432,10 +437,37 @@ class EvaluateurPublicAlix0Token:
                 out[fid] = entry
         return out
 
-    def evaluate_item(self, question: str, choices: List[str]) -> dict:
-        """Évalue une question QCM sans voir la réponse. 100 % 0-token."""
+    def evaluate_item(
+        self,
+        question: str,
+        choices: List[str],
+        kind: str = "generic",
+        raw_options: Optional[List[str]] = None,
+    ) -> dict:
+        """Évalue une question QCM sans voir la réponse. 100 % 0-token (Symbolique + ISA V3 + Substrat 1M)."""
         t0 = time.perf_counter()
         n_ch = len(choices)
+
+        # --------------------------------------------------------------
+        # 0. Raisonnement symbolique exact (Logique formelle, FOL, SymPy Maths, Monotonie ISA V3)
+        # --------------------------------------------------------------
+        sym_choices = raw_options if (kind == "wino" and raw_options and len(raw_options) == 2) else choices
+        v_sym = self.moteur_sym.resoudre_qcm(question, sym_choices, kind=kind)
+        if v_sym is not None and v_sym.indice_choix is not None and 0 <= v_sym.indice_choix < n_ch:
+            lat_ms = (time.perf_counter() - t0) * 1000.0
+            scores_sym = [0.0] * n_ch
+            scores_sym[v_sym.indice_choix] = round(v_sym.confiance, 4)
+            return {
+                "pred": v_sym.indice_choix,
+                "scores": scores_sym,
+                "conf": round(v_sym.confiance, 4),
+                "is_neg": False,
+                "mneg_hits": 0,
+                "top_concept": f"SYMBOLIQUE/{v_sym.domaine}",
+                "sym_domain": v_sym.domaine,
+                "lat_ms": round(lat_ms, 2),
+            }
+
         q_toks = extract_bench_tokens(question)
         q_set = set(q_toks)
         c_toks_list = [extract_bench_tokens(c) for c in choices]
@@ -602,15 +634,14 @@ class EvaluateurPublicAlix0Token:
                 s_rev[i] = 0.60 * best_ev + 0.40 * avg_ev
 
         # --------------------------------------------------------------
-        # D. Garde M- (Règle du Feu : pénalité si un choix heurte un mythe brûlé)
+        # D. Garde M- (Règle du Feu) + Contrôle de polarité & d'incompatibilité ISA V3 (M2/M3)
         # --------------------------------------------------------------
         pen_mneg = [0.0] * n_ch
         mneg_hits = 0
-        if lang == "fr":
-            for i in range(n_ch):
-                if self.sub.sonder_brulures_mneg_globales(f"{question} {choices[i]}") is not None:
-                    pen_mneg[i] = 0.55
-                    mneg_hits += 1
+        for i in range(n_ch):
+            if self.sub.sonder_brulures_mneg_globales(f"{question} {choices[i]}") is not None:
+                pen_mneg[i] = 0.55
+                mneg_hits += 1
 
         # Combinaison linéaire fixe (poids de premier principe, jamais ajustés sur les labels)
         is_neg = bool(_NEG_Q_PAT.search(question))

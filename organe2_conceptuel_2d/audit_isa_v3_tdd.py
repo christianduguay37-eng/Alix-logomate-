@@ -498,8 +498,51 @@ def main() -> int:
         f"roles={roles_long}",
     )
 
+    # ==================================================================
+    # TESTS UNITAIRES CHANTIER 2 : MOTEUR DE RAISONNEMENT SYMBOLIQUE 0-TOKEN
+    # ==================================================================
+    from moteur_raisonnement_symbolique_0token import MoteurRaisonnementSymbolique0Token
+    msym = MoteurRaisonnementSymbolique0Token()
+
+    v_fol = msym.resoudre_qcm(
+        "Select the best translation into predicate logic. David teaches Chris. (c: Chris; d: David; Txy: x teaches y)",
+        ["Tdc", "Tcd", "Tcc", "dTc"],
+    )
+    check("Sym 1 : Traduction FOL exacte (David teaches Chris -> Tdc)", v_fol is not None and v_fol.indice_choix == 0, str(v_fol))
+
+    v_taut = msym.resoudre_qcm("Which of the following is a tautology?", ["P & ~P", "P -> (Q -> P)", "P -> Q", "P | Q"])
+    check("Sym 2 : Table de vérité exhaustive — unique TAUTOLOGIE", v_taut is not None and v_taut.indice_choix == 1, str(v_taut))
+
+    v_cons = msym.resoudre_qcm("1. P -> Q\n2. ~Q\n/ ∴ ~P. Is this valid?", ["Valid", "Invalid"])
+    check("Sym 3 : Consécution logique exacte Modus Tollens -> Valid", v_cons is not None and v_cons.indice_choix == 0, str(v_cons))
+
+    v_eq = msym.resoudre_qcm("Solve for x: 3x - 7 = 14", ["5", "6", "7", "8"])
+    check("Sym 4 : SymPy résolution d'équation exacte (3x - 7 = 14 -> 7)", v_eq is not None and v_eq.indice_choix == 2, str(v_eq))
+
+    v_rect = msym.resoudre_qcm(
+        "The length of a rectangle is twice its width. Given the length of the diagonal is $5\\sqrt{5}$, find the area of the rectangle.",
+        ["2500", "2", "50", "25"],
+    )
+    check("Sym 5 : SymPy géométrie exacte (rectangle + diagonale -> 50)", v_rect is not None and v_rect.indice_choix == 2, str(v_rect))
+
+    v_w1 = msym.resoudre_qcm("Sarah was a much better surgeon than Maria so _ always got the easier cases.", ["Sarah", "Maria"], kind="wino")
+    v_w2 = msym.resoudre_qcm("Sarah was a much better surgeon than Maria so _ always got the harder cases.", ["Sarah", "Maria"], kind="wino")
+    check(
+        "Sym 6 : Monotonie comparative ISA V3 (easier -> Maria, harder -> Sarah)",
+        v_w1 is not None and v_w1.indice_choix == 1 and v_w2 is not None and v_w2.indice_choix == 0,
+        f"easy={v_w1.indice_choix if v_w1 else None} hard={v_w2.indice_choix if v_w2 else None}",
+    )
+
+    r_free_eq = msym.executer_demande_libre("résous 2x + 5 = 17")
+    r_free_log = msym.executer_demande_libre("logique : P -> Q ; ~Q / ~P")
+    check(
+        "Sym 7 : Conversation libre Alix (résous équation + logique formelle 0-token)",
+        r_free_eq is not None and "[6]" in r_free_eq["synthese"] and r_free_log is not None and "VALIDE" in r_free_log["synthese"],
+        f"eq={r_free_eq['synthese'] if r_free_eq else None}",
+    )
+
     print("=" * 84)
-    print(f"RÉSULTAT SUITE TDD JOUR 1 (ISA V3 · 5 CAS-TORTURE + MATRICES + FOCUS + N5-N6 + LIVE + LONG) : {passed}/{total} PASS (0 token)")
+    print(f"RÉSULTAT SUITE TDD JOUR 1 (ISA V3 · 5 CAS + MATRICES + FOCUS + N5-N6 + LIVE + SYM) : {passed}/{total} PASS (0 token)")
     print("=" * 84)
     return 0 if passed == total else 1
 

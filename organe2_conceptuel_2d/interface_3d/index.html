@@ -17,21 +17,26 @@
         <span id="status-dot" class="status-dot"></span>
         <span class="alix-name">Alix</span>
       </div>
-      <button id="btn-toggle-room" class="quiet-btn" type="button" title="Masquer ou afficher la conversation">
-        Voir la salle
-      </button>
+      <div class="head-actions">
+        <button id="btn-clear-doc" class="quiet-btn doc-pill" type="button" hidden title="Effacer le texte actuellement en mémoire">
+          Texte en mémoire ×
+        </button>
+        <button id="btn-toggle-room" class="quiet-btn" type="button" title="Masquer ou afficher la conversation">
+          Voir la salle
+        </button>
+      </div>
     </header>
 
     <div id="chat-messages" class="chat-messages" role="log" aria-live="polite"></div>
 
     <form id="chat-form" class="chat-form" autocomplete="off">
-      <input
+      <textarea
         id="chat-input"
-        type="text"
-        placeholder="Écris à Alix..."
+        rows="1"
+        placeholder="Écris ou colle un texte pour Alix... (Entrée pour envoyer)"
         autocomplete="off"
         autofocus
-      />
+      ></textarea>
       <button id="btn-send" type="submit">Envoyer</button>
     </form>
   </main>

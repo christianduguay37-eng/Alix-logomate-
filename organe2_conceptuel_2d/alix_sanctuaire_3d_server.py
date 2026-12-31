@@ -154,6 +154,7 @@ class AlixSanctuaireRuntime:
                 "intentions": self.etat_v.diagnostiquer_intentions(),
                 "journal_pc": self.pipe.executeur_pc.verifier_journal_sha256(),
                 "organes": self.pipe.organes_actifs(),
+                "texte_en_memoire": bool(self.pipe.cortex_isa_v3.texte_actif),
             }
 
     def chat(self, message: str) -> Dict[str, Any]:
@@ -198,6 +199,7 @@ class AlixSanctuaireRuntime:
                 "pc_result": pc_result,
                 "pc_needs_confirm": pc_needs_confirm,
                 "op_pc": op_pc,
+                "texte_en_memoire": bool(self.pipe.cortex_isa_v3.texte_actif),
                 "snapshot": self.snapshot(),
             }
 

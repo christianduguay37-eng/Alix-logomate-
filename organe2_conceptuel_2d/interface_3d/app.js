@@ -12,8 +12,18 @@ const form = document.getElementById('chat-form');
 const input = document.getElementById('chat-input');
 const sendBtn = document.getElementById('btn-send');
 const statusDot = document.getElementById('status-dot');
+const btnClearDoc = document.getElementById('btn-clear-doc');
 const btnToggle = document.getElementById('btn-toggle-room');
 const btnShow = document.getElementById('btn-show-chat');
+
+function resizeInput() {
+  input.style.height = 'auto';
+  input.style.height = `${Math.min(input.scrollHeight, 140)}px`;
+}
+
+function syncDocBadge(active) {
+  if (btnClearDoc) btnClearDoc.hidden = !active;
+}
 
 function addMessage(role, text) {
   const div = document.createElement('div');
@@ -28,6 +38,7 @@ function syncRoom(snapshot) {
   if (!snapshot) return;
   if (snapshot.salle) salle3d.applySalleState(snapshot.salle);
   if (snapshot.etat_interne) salle3d.updateAlixState(snapshot.etat_interne);
+  if (typeof snapshot.texte_en_memoire === 'boolean') syncDocBadge(snapshot.texte_en_memoire);
 }
 
 async function postJson(url, body) {
@@ -43,11 +54,14 @@ async function postJson(url, body) {
   return data;
 }
 
-async function sendCurrentMessage() {
-  const text = input.value.trim();
+async function sendCurrentMessage(overrideText = null) {
+  const text = (overrideText !== null ? overrideText : input.value).trim();
   if (!text) return;
 
-  input.value = '';
+  if (overrideText === null) {
+    input.value = '';
+    resizeInput();
+  }
   addMessage('user', text);
   salle3d.spawnRipple((Math.random() - 0.5) * 4, (Math.random() - 0.5) * 4, 0);
 
@@ -98,6 +112,7 @@ async function sendCurrentMessage() {
       bubble.appendChild(bar);
     }
 
+    if (typeof res.texte_en_memoire === 'boolean') syncDocBadge(res.texte_en_memoire);
     syncRoom(res.snapshot);
   } catch (err) {
     statusDot.classList.add('offline');
@@ -113,6 +128,20 @@ form.addEventListener('submit', (e) => {
   e.preventDefault();
   sendCurrentMessage();
 });
+
+input.addEventListener('input', resizeInput);
+input.addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    sendCurrentMessage();
+  }
+});
+
+if (btnClearDoc) {
+  btnClearDoc.addEventListener('click', () => {
+    sendCurrentMessage('Oublie le texte');
+  });
+}
 
 btnToggle.addEventListener('click', () => {
   wrap.classList.add('hidden');
