@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import collections
 import json
+import math
 import pathlib
 import re
 import sqlite3
@@ -76,6 +77,20 @@ _GENERIC_FILLER_CL = frozenset({
     "code", "algorithme", "processeur", "science", "theorie", "physique", "matiere",
     "energie", "force", "corps", "monde", "vie", "homme", "femme", "place", "cours",
     "bien", "zero", "mal", "bon", "vrai", "faux", "grand", "petit", "haut", "bas",
+})
+
+# Mots de cadrage de question / méta-noms génériques : ne doivent jamais pirater le titre exact
+# quand un concept focal plus rare est présent dans la question (garde anti-homonymes 5M+).
+_QUESTION_META_WORDS = frozenset({
+    "mot", "terme", "concept", "notion", "methode", "principe", "probleme", "mouvement",
+    "systeme", "effet", "loi", "theoreme", "theorie", "regle", "phenomene", "processus",
+    "modele", "technique", "technologie", "outil", "type", "forme", "genre", "sorte",
+    "ligue", "cycle", "suite", "arbre", "courant", "fleuve", "lac", "ville", "desert",
+    "detroit", "fosse", "roman", "oeuvre", "plante", "usage", "usages", "role", "route",
+    "signifie", "signifier", "veut", "vouloir", "dire", "definis", "definir", "definition",
+    "parle", "parler", "explique", "expliquer", "fonctionne", "fonctionner", "trouve",
+    "trouver", "particularite", "versus", "versu", "vs", "etait", "etat", "chose", "fait",
+    "word", "term", "meaning", "mean", "define", "explain", "method", "problem", "theory",
 })
 
 
@@ -217,6 +232,8 @@ class SubstratConceptuelMmap:
 
         # Caches LRU légers (Zero-RAM-Boot : jamais 10k-1M de JSON en RAM au boot !)
         self._lru_fiches: collections.OrderedDict[str, Tuple[FicheConcept2D, int, str, str, dict]] = collections.OrderedDict()
+        self._df_cache: Dict[str, int] = {}
+        self._cached_fiche_count: Optional[int] = None
         self.fiches_by_id = _LazyFicheMapping(self)
         self._validated_fids: set[str] = set()
         self._load_light_or_meta()
@@ -350,7 +367,30 @@ class SubstratConceptuelMmap:
             self._validated_fids.add(fid)
 
     def count_fiches(self) -> int:
-        return int(self._conn.execute("SELECT COUNT(*) FROM fiches").fetchone()[0])
+        """Compteur O(1) mis en cache (évite un scan SQLite 5M lignes sur chaque requête)."""
+        if self._cached_fiche_count is None:
+            if self.mem_pos.total_count >= 50_000:
+                self._cached_fiche_count = int(self.mem_pos.total_count)
+            else:
+                self._cached_fiche_count = int(self._conn.execute("SELECT COUNT(*) FROM fiches").fetchone()[0])
+        return self._cached_fiche_count
+
+    def _token_df(self, tok: str) -> int:
+        v = self._df_cache.get(tok)
+        if v is not None:
+            return v
+        cnt = int(self._conn.execute("SELECT COUNT(*) FROM idx_tokens WHERE tok = ?", (tok,)).fetchone()[0])
+        if len(self._df_cache) >= 8192:
+            self._df_cache.clear()
+        self._df_cache[tok] = cnt
+        return cnt
+
+    def _token_idf(self, tok: str) -> float:
+        df = self._token_df(tok)
+        if df <= 0:
+            return 0.0
+        n = max(10, self.count_fiches())
+        return math.log(1.0 + (n + 1.0) / (df + 1.0))
 
     def _encode(self, text: str) -> np.ndarray:
         v1 = self.encoder.encode(text)
@@ -443,6 +483,8 @@ class SubstratConceptuelMmap:
         )
         self._conn.commit()
         self._lru_fiches.clear()
+        self._df_cache.clear()
+        self._cached_fiche_count = 0
         self._validated_fids.clear()
 
     def close(self) -> None:
@@ -650,6 +692,8 @@ class SubstratConceptuelMmap:
             self._conn.commit()
 
         self._cache_put(fiche.fiche_id, fiche, int(gid_pos), tier, cartouche, lc)
+        if gid_existing is None and self._cached_fiche_count is not None:
+            self._cached_fiche_count += 1
         if tier == "OR" or fiche.validations_reelles >= 1:
             self._validated_fids.add(fiche.fiche_id)
 
@@ -743,6 +787,8 @@ class SubstratConceptuelMmap:
             lsh_rows.sort()
             self._conn.executemany("INSERT OR IGNORE INTO idx_lsh (band, bval, fiche_id) VALUES (?, ?, ?)", lsh_rows)
         self._conn.commit()
+        if self._cached_fiche_count is not None:
+            self._cached_fiche_count += n_new
         return {"new": n_new, "skipped": n_skip, "proteges_or": n_or_prot}
 
     def graver_batch(
@@ -892,35 +938,80 @@ class SubstratConceptuelMmap:
 
         cand_votes: dict[str, int] = collections.defaultdict(int)
 
-        # 1A. Match exact n-grammes 1..4 mots dans B-Tree `fiches(concept_norm)` (O(log N))
+        # 1A. Match exact n-grammes 4..1 mots dans B-Tree `fiches(concept_norm)` avec garde anti-homonymes 5M+
         words_qa = re.findall(r"[a-z0-9_-]{2,}", qa)
-        phrases = []
-        for n in (1, 2, 3, 4):
+        focus_toks = {t for t in q_toks if t not in _QUESTION_META_WORDS and t not in _GENERIC_FILLER_CL and len(t) >= 3}
+        tok_idf: Dict[str, float] = {t: self._token_idf(t) for t in q_toks if len(t) >= 2}
+        max_q_idf = max((tok_idf.get(t, 0.0) for t in (focus_toks or q_toks)), default=0.0)
+
+        phrases: List[str] = []
+        for n in (4, 3, 2, 1):
             for i in range(max(0, len(words_qa) - n + 1)):
-                phrases.append(" ".join(words_qa[i : i + n]))
+                seg = words_qa[i : i + n]
+                p = " ".join(seg)
+                # Interdire tout n-gramme composé uniquement de stopwords (bloque 'Qué!', 'est', 'la', 'le'...)
+                p_toks = extract_content_tokens(p)
+                if not p_toks:
+                    continue
+                # Si la question a un concept focal spécifique, bloquer les titres 100 % méta/question
+                # (bloque 'Le Mot', 'Mot', 'Diré', 'Méthode', 'Mouvement', 'Ligue', 'Versus' face à 'Apophénie'/'TRIZ'!)
+                if focus_toks and all((t in _QUESTION_META_WORDS or t in _GENERIC_FILLER_CL) for t in p_toks):
+                    continue
+                # Pour un n-gramme >= 2 mots, éviter les bords en mots de cadrage pur ("le mot", "veut dire")
+                if n >= 2 and (seg[0] in _STOPWORDS_FR or seg[-1] in _STOPWORDS_FR):
+                    if not (n >= 3 and any(t in focus_toks for t in p_toks) and seg[0] not in _STOPWORDS_FR and seg[-1] not in _STOPWORDS_FR):
+                        continue
+                phrases.append(p)
+
         if phrases:
             uniq_p = list(dict.fromkeys(phrases))[:40]
             ph = ",".join("?" for _ in uniq_p)
             for (fid, cnorm) in self._conn.execute(
-                f"SELECT fiche_id, concept_norm FROM fiches WHERE concept_norm IN ({ph}) LIMIT 40",
+                f"SELECT fiche_id, concept_norm FROM fiches WHERE concept_norm IN ({ph}) "
+                f"ORDER BY (tier='OR') DESC, length(concept_norm) DESC LIMIT 64",
                 uniq_p,
             ):
-                cand_votes[fid] += 12 * max(1, len(cnorm.split()))
+                c_p_toks = extract_content_tokens(cnorm)
+                p_best_idf = max((tok_idf.get(t, 0.0) for t in c_p_toks), default=0.0)
+                idf_mult = 1.5 if (max_q_idf > 0 and p_best_idf >= max_q_idf - 1.5) else 0.75
+                cand_votes[fid] += int(round(12 * max(1, len(cnorm.split())) * idf_mult))
 
-        # 1B. Index inversé SQLite B-Tree : noyau OR dédié (`idx_tokens_or`, jamais noyé même à 1M SEUIL !) + général
-        spec_q_toks = [t for t in (q_toks - _GENERIC_FILLER_CL) if len(t) >= 2][:12]
+        # 1B. Index inversé SQLite B-Tree trié par IDF décroissant (mots les plus rares/spécifiques EN PREMIER !)
+        spec_q_toks = sorted(
+            [t for t in (q_toks - _GENERIC_FILLER_CL - (_QUESTION_META_WORDS if focus_toks else set())) if len(t) >= 2],
+            key=lambda t: (-tok_idf.get(t, 0.0), -len(t)),
+        )[:10]
+        if not spec_q_toks:
+            spec_q_toks = sorted([t for t in (q_toks - _GENERIC_FILLER_CL) if len(t) >= 2], key=lambda t: -tok_idf.get(t, 0.0))[:8]
+
+        rare_sets: List[set[str]] = []
         for tok in spec_q_toks:
+            idf_t = tok_idf.get(tok, 0.0)
             or_rows = self._conn.execute("SELECT fiche_id FROM idx_tokens_or WHERE tok = ? LIMIT 16", (tok,)).fetchall()
             if or_rows:
-                w_or = 5 if len(or_rows) <= 8 else 3
+                w_or = 7 if (len(or_rows) <= 8 and idf_t >= 6.0) else (5 if len(or_rows) <= 8 else 3)
                 for (fid,) in or_rows:
                     cand_votes[fid] += w_or
-            rows = self._conn.execute("SELECT fiche_id FROM idx_tokens WHERE tok = ? LIMIT 64", (tok,)).fetchall()
+            df_t = self._token_df(tok)
+            if df_t <= 0:
+                continue
+            lim_t = 64 if df_t <= 2500 else (40 if df_t <= 15000 else 24)
+            rows = self._conn.execute("SELECT fiche_id FROM idx_tokens WHERE tok = ? LIMIT ?", (tok, lim_t)).fetchall()
             if not rows:
                 continue
-            w = 4 if len(rows) <= 15 else (2 if len(rows) <= 45 else 1)
-            for (fid,) in rows:
+            w = 8 if df_t <= 250 else (5 if df_t <= 2500 else (3 if df_t <= 15000 else 1))
+            fset = {r[0] for r in rows}
+            for fid in fset:
                 cand_votes[fid] += w
+            if df_t <= 5000 and len(rare_sets) < 4:
+                rare_sets.append(fset)
+
+        # Bonus d'intersection sur tokens rares (deux mots rares présents dans la même fiche)
+        if len(rare_sets) >= 2:
+            for i in range(len(rare_sets)):
+                for j in range(i + 1, len(rare_sets)):
+                    for fid in (rare_sets[i] & rare_sets[j]):
+                        cand_votes[fid] += 8
 
         # 1C. LSH SimHash 64-bit SQLite (4 bandes × 16 bits) -> tolérance fautes québécoises
         q_sig64 = compute_simhash64(question)
@@ -941,9 +1032,9 @@ class SubstratConceptuelMmap:
         if not cand_votes:
             return []
 
-        # Prioriser les candidats OR + meilleurs votes SEUIL (cap 24 si exact hit, 36 sinon -> ultra-rapide au million !)
+        # Prioriser les candidats OR + meilleurs votes SEUIL (cap 28 si exact hit, 40 sinon -> ultra-rapide à 5M !)
         has_exact_hit = any(v >= 12 for v in cand_votes.values())
-        cand_cap = 24 if has_exact_hit else 36
+        cand_cap = 28 if has_exact_hit else 40
         top_cands = [
             fid
             for fid, _ in sorted(
@@ -956,6 +1047,9 @@ class SubstratConceptuelMmap:
         q_vec = self._encode(f"{echelle_hint or ''} {question}")
         cand_gids = [rec_map[fid][1] for fid in top_cands if fid in rec_map]
         sim_map = self.mem_pos.dot_gids(q_vec, cand_gids)
+
+        # Tokens focaux de plus haute rareté (IDF) pour discriminer un vrai concept d'un homonyme banal
+        rarest_focus_toks = {t for t in (focus_toks or q_toks) if tok_idf.get(t, 0.0) >= max(4.5, max_q_idf - 2.0)}
 
         scored: list[tuple[float, dict]] = []
         for fid in top_cands:
@@ -970,8 +1064,18 @@ class SubstratConceptuelMmap:
                 continue
             if c_norm in _GENERIC_FILLER_CL and not is_def_q:
                 continue
+            # Garde anti-homonymes 5M+ : interdire qu'une fiche SEUIL au titre purement stopword/méta
+            # ('Qué!', 'Diré', 'Le Mot', 'Mot', 'Méthode', 'est') capture une question qui a un concept focal rare
+            if tier != "OR" and focus_toks and (
+                not c_toks or all((t in _QUESTION_META_WORDS or t in _GENERIC_FILLER_CL) for t in c_toks)
+            ):
+                continue
 
-            concept_exact = _whole_term_in(c_norm, qa) if len(c_norm) >= 2 else False
+            concept_exact_raw = _whole_term_in(c_norm, qa) if len(c_norm) >= 2 else False
+            # Un exact match n'est valide que s'il couvre du contenu non-méta quand un focus rare existe
+            concept_exact = concept_exact_raw and (
+                (not focus_toks) or bool(c_toks & focus_toks) or tier == "OR"
+            )
             c_toks_spec = c_toks - _GENERIC_FILLER_CL
             c_tok_hits = len(q_toks & c_toks)
             c_spec_hits = len(q_toks & c_toks_spec)
@@ -984,7 +1088,7 @@ class SubstratConceptuelMmap:
                 if len(term) < 2:
                     continue
                 if _whole_term_in(term, qa):
-                    is_gen = term in _GENERIC_FILLER_CL
+                    is_gen = (term in _GENERIC_FILLER_CL) or (bool(focus_toks) and term in _QUESTION_META_WORDS)
                     if is_gen and not concept_exact:
                         continue
                     phrase_hits += 1.45 if " " in term else (1.15 if term == c_norm else 0.90)
@@ -998,13 +1102,35 @@ class SubstratConceptuelMmap:
                 or (len(c_toks) >= 2 and concept_ratio >= 0.60 and c_spec_hits >= 1)
                 or ((tier == "OR" or f.validations_reelles >= 1) and spec_cl_hits >= 1 and (phrase_hits >= 0.90 or v_sim >= 0.40))
                 or (spec_cl_hits >= 2 and v_sim >= 0.50)
+                or (bool(rarest_focus_toks & c_toks) and concept_ratio >= 0.34)
             )
             if not anchored:
                 continue
 
-            cl_ov = len((q_toks - _GENERIC_FILLER_CL) & (lc["cl_tokens"] - _GENERIC_FILLER_CL))
-            body_ov = len((q_toks - _GENERIC_FILLER_CL) & (lc["body_tokens"] - _GENERIC_FILLER_CL))
-            lex_score = (1.60 if concept_exact else 0.0) + min(1.8, phrase_hits) + 0.35 * min(3, cl_ov) + 0.08 * min(4, body_ov)
+            cl_ov_set = (q_toks - _GENERIC_FILLER_CL) & (lc["cl_tokens"] - _GENERIC_FILLER_CL)
+            body_ov_set = (q_toks - _GENERIC_FILLER_CL) & (lc["body_tokens"] - _GENERIC_FILLER_CL)
+            cl_ov = len(cl_ov_set)
+            body_ov = len(body_ov_set)
+
+            # Bonus IDF proportionnel : un titre qui porte le mot le plus rare de la question ('hawking', 'apophenie', 'triz')
+            # et/ou un titre multi-mots exact ('rayonnement de hawking', 'ligue hanseatique') surclasse un mot isolé fréquent
+            matched_c_toks = q_toks & c_toks
+            best_c_idf = max((tok_idf.get(t, 0.0) for t in matched_c_toks), default=0.0)
+            all_fiche_toks = c_toks | lc["cl_tokens"] | lc["body_tokens"]
+            hits_rarest_title = bool(rarest_focus_toks & c_toks)
+            hits_rarest_any = bool(rarest_focus_toks & all_fiche_toks)
+            focus_bonus = 0.0
+            if rarest_focus_toks:
+                if hits_rarest_title:
+                    focus_bonus += 1.45 + (0.35 if len(c_toks & focus_toks) >= 2 else 0.0)
+                elif hits_rarest_any:
+                    focus_bonus += 0.0
+                elif tier != "OR" and max_q_idf >= 6.5 and best_c_idf < max_q_idf - 2.5:
+                    # Fiche SEUIL qui ignore le terme focal rare de la question (ex. 'Chimie organique' pour 'chiralité')
+                    focus_bonus -= 0.90
+
+            exact_w = (2.15 if (concept_exact and len(c_toks) >= 2) else (1.55 if concept_exact else 0.0))
+            lex_score = exact_w + min(1.8, phrase_hits) + 0.35 * min(3, cl_ov) + 0.08 * min(4, body_ov) + focus_bonus
 
             scale_bonus = 0.0
             if echelle_hint is not None:

@@ -349,7 +349,7 @@ class EvaluateurPublicAlix0Token:
         self._post_or_cache[tok] = fs
         return fs
 
-    def lookup_exact_concepts(self, text: str) -> List[Tuple[str, float]]:
+    def lookup_exact_concepts(self, text: str, lang: str = "en") -> List[Tuple[str, float]]:
         ngrams = extract_ngrams(text, max_n=3)
         if not ngrams:
             return []
@@ -359,7 +359,7 @@ class EvaluateurPublicAlix0Token:
                 self._concept_cache[ng] = []
             ph = ",".join("?" for _ in missing)
             for fid, cnorm in self.sub._conn.execute(
-                f"SELECT fiche_id, concept_norm FROM fiches WHERE concept_norm IN ({ph}) LIMIT 48",
+                f"SELECT fiche_id, concept_norm FROM fiches WHERE concept_norm IN ({ph}) LIMIT 96",
                 missing,
             ):
                 self._concept_cache[cnorm].append(fid)
@@ -369,8 +369,17 @@ class EvaluateurPublicAlix0Token:
             fids = self._concept_cache.get(ng)
             if not fids:
                 continue
-            w = 10.0 * (1.0 + 0.6 * ng.count(" "))
-            for fid in fids[:4]:
+            # Pondérer le titre exact par sa rareté IDF (évite qu'un homonyme Wikipédia court banal noie la question à 5M)
+            ng_toks = [t for t in ng.split() if len(t) >= 2 and t not in _STOPWORDS_ALL]
+            if not ng_toks:
+                continue
+            max_ng_idf = max((self.idf(t) for t in ng_toks), default=0.0)
+            if " " not in ng and max_ng_idf < 5.0:
+                continue
+            # Trier les candidats par autorité linguistique/encyclopédique AVANT de couper à [:4] !
+            sorted_fids = sorted(fids, key=lambda f: -self._authority_mult(f, lang))[:4]
+            w = min(14.0, max(3.5, max_ng_idf * 1.15)) * (1.0 + 0.55 * ng.count(" "))
+            for fid in sorted_fids:
                 if fid not in seen:
                     seen.add(fid)
                     out.append((fid, w))
@@ -385,12 +394,12 @@ class EvaluateurPublicAlix0Token:
         max_query_toks: int = 8,
         lang: str = "en",
     ) -> List[Tuple[str, float]]:
-        """Récupère les top_k fiches d'Alix (1M+ fiches) par titre exact + hiérarchie encyclopédique + vote IDF O(1)."""
+        """Récupère les top_k fiches d'Alix (5M+ fiches) par titre exact IDF + hiérarchie encyclopédique + vote IDF O(1)."""
         votes: Dict[str, float] = collections.defaultdict(float)
 
-        # 1. Exact concept title hits (avec routage langue + encyclopédie prioritaire)
-        for fid, w in self.lookup_exact_concepts(text):
-            votes[fid] += w * self._authority_mult(fid, lang)
+        # 1. Exact concept title hits (sans double-multiplication d'autorité : _authority_mult est appliqué 1 seule fois au tri final !)
+        for fid, w in self.lookup_exact_concepts(text, lang=lang):
+            votes[fid] += w
 
         # 2. Top tokens les plus informatifs (IDF × poids contrastif)
         scored_toks: List[Tuple[float, str]] = []
