@@ -634,6 +634,36 @@ def main() -> int:
         str(r_prose_m5["synthese"][:160] if r_prose_m5 else None),
     )
 
+    # 8. Qualité prose Fiches 2D & Réfutation M- (zéro `dimensions=`, `déterminants=` ni `--[`)
+    from alix_2d_schema import AxeVerticalCDDI, FicheConcept2D, LienHorizontal
+    from cerveau_raisonnement.prose_raisonnement_0token import (
+        rediger_croisement_prose,
+        rediger_fiche_2d_prose,
+        rediger_refutation_mneg_prose,
+    )
+    f_test = FicheConcept2D(
+        echelle="PHYSIQUE",
+        contexte="EXPLICATION",
+        stockage="DURABLE",
+        concept="Photosynthèse",
+        champ_lexical=["photosynthese"],
+        vertical=AxeVerticalCDDI(
+            dimensions=["processus par lequel les plantes convertissent la lumière en glucose"],
+            determinants=["la chlorophylle capte les photons dans les chloroplastes"],
+            indicateurs=["toujours vérifier la présence de lumière et de CO2"],
+        ),
+        horizontal=[LienHorizontal("CAUSE", "Oxygène atmosphérique", "alimente la biosphère")],
+        brules=["croire que les plantes tirent toute leur masse du sol"],
+    )
+    p_def = rediger_fiche_2d_prose(f_test)
+    p_ref = rediger_refutation_mneg_prose(f_test, f_test.brules[0])
+    check(
+        "Prose Fiches 2D & M- : zéro 'dimensions=', 'déterminants=' ni '--['",
+        all(tok not in (p_def + p_ref) for tok in ("dimensions=", "déterminants=", "indicateurs=", "--["))
+        and "En réalité" in p_ref and "Photosynthèse" in p_def,
+        f"def={p_def[:90]} | ref={p_ref[:90]}",
+    )
+
     print("=" * 84)
     print(f"RÉSULTAT SUITE TDD JOUR 1 (ISA V3 · 5 CAS + MATRICES + FOCUS + N5-N6 + LIVE + SYM + EWLD) : {passed}/{total} PASS (0 token)")
     print("=" * 84)

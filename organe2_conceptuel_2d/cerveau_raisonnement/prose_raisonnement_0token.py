@@ -574,3 +574,150 @@ def rediger_audit_m5_prose(aud: Any) -> str:
         )
 
     return "\n\n".join(paras)
+
+
+# ==============================================================================
+# 4. PROSE POUR LES FICHES 2D DU SUBSTRAT 1M (OR / SEUIL, RÉFUTATIONS M-, CROISEMENTS)
+# ==============================================================================
+
+_NOISY_HORIZ_PAT = re.compile(
+    r"\((?:HAL|DOAJ|arXiv|PubMed|Wiki|OpenAlex|Crossref|recherche\s+francophone)|^(?:souvent|parfois|toujours|g[eé]n[eé]ralement)$",
+    re.IGNORECASE,
+)
+
+
+def _clean_segment_fiche(s: str) -> str:
+    txt = (s or "").strip()
+    txt = re.sub(r"^(?:dimensions|d[eé]terminants|indicateurs)\s*=\s*", "", txt, flags=re.I).strip()
+    return txt.rstrip(" .;:")
+
+
+def _est_phrase_complete(s: str) -> bool:
+    low = norm_ascii(s)
+    return bool(re.match(
+        r"^(?:le |la |les |l'|un |une |des |ce |cet |cette |il |elle |ils |elles |on |dans |en |lors|quand|si |au |aux |pour |selon |tout |toute |chaque |aucun|deux |trois |premier |deuxieme )",
+        low,
+    ))
+
+
+def _formater_definition_fiche(concept: str, dim_txt: str) -> str:
+    c = (concept or "").strip()
+    d = _clean_segment_fiche(dim_txt)
+    if not d:
+        return f"{c}."
+    # Si la dimension commence déjà par le nom du concept ou forme une phrase complète autonome
+    if norm_ascii(d).startswith(norm_ascii(c)[:12]) or _est_phrase_complete(d):
+        return f"{_phrase_cap(d)}."
+    # Sinon, rattacher naturellement au nom du concept
+    if re.match(r"^(?:est |sont |d[eé]signe|consiste|repr[eé]sente|correspond|permet|provoque)", d, re.I):
+        return f"{c} {d[0].lower() + d[1:]}."
+    # Groupe nominal descriptif ("processus bioénergétique par lequel...", "distorsion statistique...")
+    if re.match(r"^(?:un |une |des |le |la |les |l')", d, re.I):
+        return f"{c} désigne {d[0].lower() + d[1:]}."
+    return f"{c} : {d[0].lower() + d[1:]}."
+
+
+def rediger_fiche_2d_prose(fiche: Any) -> str:
+    """Transforme une `FicheConcept2D` (OR ou SEUIL) en vraie prose naturelle sans `dimensions=` ni `--[`."""
+    concept = str(getattr(fiche, "concept", "") or "").strip()
+    vert = getattr(fiche, "vertical", None)
+    dims = [_clean_segment_fiche(x) for x in (getattr(vert, "dimensions", None) or []) if _clean_segment_fiche(x)]
+    dets = [_clean_segment_fiche(x) for x in (getattr(vert, "determinants", None) or []) if _clean_segment_fiche(x)]
+    inds = [_clean_segment_fiche(x) for x in (getattr(vert, "indicateurs", None) or []) if _clean_segment_fiche(x)]
+
+    phrases: List[str] = []
+    if dims:
+        phrases.append(_formater_definition_fiche(concept, dims[0]))
+    elif dets:
+        phrases.append(_formater_definition_fiche(concept, dets[0]))
+        dets = dets[1:]
+    elif inds:
+        phrases.append(_formater_definition_fiche(concept, inds[0]))
+        inds = inds[1:]
+    else:
+        phrases.append(f"{concept}.")
+
+    if dets:
+        d0 = dets[0]
+        if norm_ascii(d0) not in norm_ascii(phrases[0]):
+            if _est_phrase_complete(d0):
+                phrases.append(f"{_phrase_cap(d0)}.")
+            else:
+                phrases.append(f"Plus concrètement, cela repose sur {d0[0].lower() + d0[1:]}.")
+
+    if inds:
+        i0 = inds[0]
+        blob = norm_ascii(" ".join(phrases))
+        if norm_ascii(i0) not in blob:
+            if _est_phrase_complete(i0) or re.match(
+                r"^(?:toujours|jamais|ne\s+jamais|v[eé]rifier|exiger|demander|distinguer|convertir|[eé]viter|tester|comparer|appliquer|rep[eé]rer|formuler|mesurer|remplacer|d[eé]plier|s[eé]parer|ramener|r[eé]sumer|tracer)\b",
+                i0,
+                re.I,
+            ):
+                phrases.append(f"En pratique : {i0[0].lower() + i0[1:]}.")
+            else:
+                phrases.append(f"En pratique, on le repère notamment par {i0[0].lower() + i0[1:]}.")
+
+    # Ajouter au plus 1 lien horizontal pertinent (en filtrant les faux tags HAL/DOAJ)
+    horiz = getattr(fiche, "horizontal", None) or []
+    for lh in horiz:
+        cib = str(getattr(lh, "cible", "") or "").strip()
+        rel = norm_ascii(str(getattr(lh, "relation", "IMPLIQUE") or "IMPLIQUE")).replace(" ", "_")
+        det = _clean_segment_fiche(str(getattr(lh, "detail", "") or ""))
+        if not cib or _NOISY_HORIZ_PAT.search(cib):
+            continue
+        if det and norm_ascii(det) not in norm_ascii(" ".join(phrases)):
+            phrases.append(f"Ce sujet est directement lié à « {cib} » : {det[0].lower() + det[1:]}.")
+        else:
+            verbe = _VERBES_RELATION.get(rel, "est directement lié à")
+            phrases.append(f"Ce sujet {verbe} « {cib} ».")
+        break
+
+    return " ".join(phrases)
+
+
+def rediger_refutation_mneg_prose(fiche: Any, brule_declenche: str) -> str:
+    """Transforme une réfutation M- en prose claire et directe (jamais `dimensions=...`)."""
+    brule = _clean_segment_fiche(brule_declenche)
+    # Reformuler proprement "croire que X" -> "c'est une idée reçue de croire que X"
+    if re.match(r"^croire\s+que\b", brule, re.I):
+        brule_p = f"Non, c'est faux : on tombe souvent dans le piège de {brule[0].lower() + brule[1:]}."
+    elif brule:
+        brule_p = f"Non, c'est faux : {brule[0].lower() + brule[1:]}."
+    else:
+        brule_p = "Non, c'est faux."
+
+    vert = getattr(fiche, "vertical", None)
+    dims = [_clean_segment_fiche(x) for x in (getattr(vert, "dimensions", None) or []) if _clean_segment_fiche(x)]
+    dets = [_clean_segment_fiche(x) for x in (getattr(vert, "determinants", None) or []) if _clean_segment_fiche(x)]
+
+    suite: List[str] = [brule_p]
+    if dims:
+        d0 = dims[0]
+        suite.append(f"En réalité, {d0[0].lower() + d0[1:]}.")
+    if dets:
+        dt0 = dets[0]
+        if not dims or norm_ascii(dt0) not in norm_ascii(dims[0]):
+            suite.append(f"{_phrase_cap(dt0)}.")
+    return " ".join(suite)
+
+
+def rediger_croisement_prose(fa: Any, fb: Any) -> str:
+    """Transforme une comparaison entre deux fiches 2D en prose naturelle."""
+    ca = str(getattr(fa, "concept", "") or "").strip()
+    cb = str(getattr(fb, "concept", "") or "").strip()
+
+    def _courte_desc(f: Any) -> str:
+        vert = getattr(f, "vertical", None)
+        dims = [_clean_segment_fiche(x) for x in (getattr(vert, "dimensions", None) or []) if _clean_segment_fiche(x)]
+        dets = [_clean_segment_fiche(x) for x in (getattr(vert, "determinants", None) or []) if _clean_segment_fiche(x)]
+        base = dims[0] if dims else (dets[0] if dets else "")
+        extra = dets[0] if (dims and dets and norm_ascii(dets[0]) != norm_ascii(dims[0])) else ""
+        if base and extra:
+            return f"{base[0].lower() + base[1:]} ({extra[0].lower() + extra[1:]})"
+        return base[0].lower() + base[1:] if base else "un concept distinct"
+
+    return (
+        f"Voici ce qui distingue {ca} de {cb} : d'un côté, {ca} correspond à {_courte_desc(fa)}. "
+        f"De l'autre côté, {cb} correspond à {_courte_desc(fb)}."
+    )

@@ -62,6 +62,11 @@ from moteur_agentif_th117 import MoteurAgentifTH117
 from moteur_analyse_discours_0token import AnalyseurDiscours0Token
 from isa_v3 import CortexISAV3
 from cerveau_raisonnement import PontRaisonnementAutonome
+from cerveau_raisonnement.prose_raisonnement_0token import (
+    rediger_croisement_prose,
+    rediger_fiche_2d_prose,
+    rediger_refutation_mneg_prose,
+)
 from moteur_exploration_innovation_0token import (
     ExplorateurInconnu0Token,
     MoteurInnovation6Paliers0Token,
@@ -1191,7 +1196,7 @@ class AlixLogomatePipeline:
                     chaine_2d = chaine_focus
         if chaine_2d.verdict == "REFUTE":
             f0 = chaine_2d.fiches_actives[0]
-            synth = f"Non, c'est faux ({f0.concept}) : {chaine_2d.brule_declenche}. En réalité : {f0.vertical.to_text()}."
+            synth = rediger_refutation_mneg_prose(f0, chaine_2d.brule_declenche or "")
             faits = [f"Brûlure M- : {chaine_2d.brule_declenche}", f"Vertical CDDI : {f0.vertical.to_text()}"]
             return PreuveAmont(
                 question_brute=raw_q,
@@ -1263,12 +1268,12 @@ class AlixLogomatePipeline:
         if chaine_2d.verdict in ("PROUVE", "REFUTE"):
             if chaine_2d.verdict == "REFUTE":
                 f0 = chaine_2d.fiches_actives[0]
-                synth = f"Non, c'est faux ({f0.concept}) : {chaine_2d.brule_declenche}. En réalité : {f0.vertical.to_text()}."
+                synth = rediger_refutation_mneg_prose(f0, chaine_2d.brule_declenche or "")
                 faits = [f"Brûlure M- : {chaine_2d.brule_declenche}", f"Vertical CDDI : {f0.vertical.to_text()}"]
                 signe = -1
             elif chaine_2d.mode_croisement and len(chaine_2d.fiches_actives) >= 2:
                 fa, fb = chaine_2d.fiches_actives[0], chaine_2d.fiches_actives[1]
-                synth = f"Comparaison {fa.concept} vs {fb.concept} — {fa.concept} ({fa.vertical.to_text()}) s'oppose à {fb.concept} ({fb.vertical.to_text()})."
+                synth = rediger_croisement_prose(fa, fb)
                 faits = [f"{fa.concept} : {fa.vertical.to_text()}", f"{fb.concept} : {fb.vertical.to_text()}"]
                 signe = 1
             else:
@@ -1276,7 +1281,7 @@ class AlixLogomatePipeline:
                 faits = [f"{f0.concept} ({f0.echelle}) : {f0.vertical.to_text()}"]
                 if f0.horizontal:
                     faits.append(" ; ".join(h.to_text(f0.concept) for h in f0.horizontal[:2]))
-                synth = " ".join(faits)
+                synth = rediger_fiche_2d_prose(f0)
                 signe = 1
             return PreuveAmont(
                 question_brute=raw_q,
