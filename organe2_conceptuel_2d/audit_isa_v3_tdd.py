@@ -541,8 +541,61 @@ def main() -> int:
         f"eq={r_free_eq['synthese'] if r_free_eq else None}",
     )
 
+    # ==================================================================
+    # TESTS UNITAIRES EWLD : ESPACE DE TRAVAIL DE LIAISON DYNAMIQUE (100 % C:)
+    # ==================================================================
+    from cerveau_raisonnement import PontRaisonnementAutonome
+    pont_c = PontRaisonnementAutonome()
+    try:
+        # 1. Diagnostic par élimination (auto + phares intacts -> élimine batterie, retient démarreur)
+        r_diag1 = pont_c.executer_demande_conversation("Mon char ne démarre pas, mais les phares fonctionnent — quelle est la cause ?")
+        check(
+            "EWLD 1 : Diagnostic par élimination (char/phares -> batterie ÉLIMINÉE, démarreur RETENU)",
+            r_diag1 is not None and r_diag1["mode"] == "EWLD/DIAGNOSTIC_ABDUCTION"
+            and any("batterie" in x.lower() for x in r_diag1["data"]["eliminees"])
+            and any("démarreur" in x.lower() or "demarreur" in x.lower() for x in r_diag1["data"]["retenues"]),
+            str(r_diag1["data"] if r_diag1 else None),
+        )
+
+        # 2. Diagnostic par élimination générique sur prémisse utilisateur (Modus Tollens pur !)
+        r_diag2 = pont_c.executer_demande_conversation(
+            "La panne électrique cause arrêt pompe et arrêt ventilateur. La pompe ne marche pas mais le ventilateur fonctionne."
+        )
+        check(
+            "EWLD 2 : Diagnostic Modus Tollens pur sur prémisse utilisateur (panne électrique ÉLIMINÉE)",
+            r_diag2 is not None and r_diag2["mode"] == "EWLD/DIAGNOSTIC_ABDUCTION"
+            and any("panne electrique" in x.lower() for x in r_diag2["data"]["eliminees"]),
+            str(r_diag2["data"] if r_diag2 else None),
+        )
+
+        # 3. Simulation d'impact en cascade (→ propagation signée multi-sauts)
+        r_sim = pont_c.executer_demande_conversation("Et si la chaleur augmente ?")
+        check(
+            "EWLD 3 : Simulation cascade hypothétique sur graphe local C: (chaleur augmente)",
+            r_sim is not None and r_sim["mode"] == "EWLD/SIMULATION_CASCADE" and len(r_sim["data"]["impacts"]) >= 1,
+            str(r_sim["faits"] if r_sim else None),
+        )
+
+        # 4. Plan d'intervention (¬ leviers amont pour empêcher un phénomène)
+        r_int = pont_c.executer_demande_conversation("Comment empêcher le gel ?")
+        check(
+            "EWLD 4 : Plan d'intervention structurel amont sur C: (empêcher le gel)",
+            r_int is not None and r_int["mode"] == "EWLD/PLAN_INTERVENTION" and len(r_int["data"]["leviers"]) >= 1,
+            str(r_int["data"]["leviers"] if r_int else None),
+        )
+
+        # 5. Pont multi-sauts hybride 100 % C: (congélateur -> solide en 3 sauts)
+        r_pont = pont_c.executer_demande_conversation("Quel est le lien entre congélateur et solide ?")
+        check(
+            "EWLD 5 : Liaison multi-sauts hybride 100 % C: (congélateur -> cooling -> freezing -> solide)",
+            r_pont is not None and "cooling" in r_pont["synthese"] and "freezing" in r_pont["synthese"],
+            str(r_pont["faits"] if r_pont else None),
+        )
+    finally:
+        pont_c.close()
+
     print("=" * 84)
-    print(f"RÉSULTAT SUITE TDD JOUR 1 (ISA V3 · 5 CAS + MATRICES + FOCUS + N5-N6 + LIVE + SYM) : {passed}/{total} PASS (0 token)")
+    print(f"RÉSULTAT SUITE TDD JOUR 1 (ISA V3 · 5 CAS + MATRICES + FOCUS + N5-N6 + LIVE + SYM + EWLD) : {passed}/{total} PASS (0 token)")
     print("=" * 84)
     return 0 if passed == total else 1
 

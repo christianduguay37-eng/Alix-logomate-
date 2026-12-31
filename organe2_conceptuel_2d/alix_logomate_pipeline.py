@@ -294,7 +294,7 @@ class AlixLogomatePipeline:
         self.moteur_innovation_6p = MoteurInnovation6Paliers0Token()
         self.analyseur_discours = AnalyseurDiscours0Token()
         self.cortex_isa_v3 = CortexISAV3(ledger_path=self.substrat_2d.store_dir / "isa_v3_patches.jsonl")
-        self.pont_raisonnement = PontRaisonnementAutonome()
+        self.pont_raisonnement = PontRaisonnementAutonome(substrat_2d=self.substrat_2d)
 
         # Handles des organes Amont 0-token
         self._lmh_normalize = None

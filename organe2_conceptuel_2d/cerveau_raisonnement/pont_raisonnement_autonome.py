@@ -301,13 +301,21 @@ def _extract_choice_index(raw_res: Any, n_choices: int) -> Optional[int]:
 class PontRaisonnementAutonome:
     """Dispatcheur souverain 100 % sur C: mobilisant le bon registre selon l'énoncé (0 token)."""
 
-    def __init__(self, bases_dir: Optional[pathlib.Path] = None) -> None:
+    def __init__(self, bases_dir: Optional[pathlib.Path] = None, substrat_2d: Any = None) -> None:
         self.graphe = GrapheLiaisonLocal(bases_dir=bases_dir)
         self.sym = MoteurRaisonnementSymbolique0Token()
+        self.ewld = None
+        try:
+            from .espace_travail_liaison import EspaceTravailLiaison
+            self.ewld = EspaceTravailLiaison(self.graphe, substrat_2d=substrat_2d)
+        except Exception:
+            self.ewld = None
         self._solvers: Dict[str, List[Tuple[str, Callable[..., Any]]]] = collections.defaultdict(list)
         self._charger_solveurs_locaux()
 
     def close(self) -> None:
+        if self.ewld is not None:
+            self.ewld.close()
         self.graphe.close()
 
     def _register(self, domaine: str, mod_name: str, fn_name: str) -> None:
@@ -453,6 +461,12 @@ class PontRaisonnementAutonome:
         res_sym = self.sym.executer_demande_libre(q)
         if res_sym is not None:
             return res_sym
+
+        # 1B. Espace de Travail de Liaison Dynamique (EWLD : diagnostic par élimination, simulation cascade, intervention, pont hybride)
+        if self.ewld is not None:
+            res_ewld = self.ewld.executer_demande(q)
+            if res_ewld is not None:
+                return res_ewld
 
         if not self.graphe.actif():
             return None
