@@ -594,6 +594,29 @@ def main() -> int:
     finally:
         pont_c.close()
 
+    # 6. Liaison RÉELLE multi-sauts À TRAVERS LES FICHES 1M (OR + SEUIL) + Intervention depuis fiche OR !
+    mem_1m = _HERE / "memoire"
+    if mem_1m.exists():
+        from mmap_conceptuel_2d import SubstratConceptuelMmap
+        sub_1m = SubstratConceptuelMmap(mem_1m)
+        pont_1m = PontRaisonnementAutonome(substrat_2d=sub_1m)
+        try:
+            r_1m_bridge = pont_1m.executer_demande_conversation("Quel est le lien entre photosynthèse et lois de Newton ?")
+            r_1m_int = pont_1m.executer_demande_conversation("Comment empêcher le biais de confirmation ?")
+            check(
+                "EWLD 6 : Liaison réelle 2 sauts DANS les fiches 1M (photosynthèse -> thermodynamique -> Newton) + remède OR (Red-teaming)",
+                (
+                    r_1m_bridge is not None and r_1m_bridge["mode"] == "EWLD/PONT_FICHES_1M"
+                    and r_1m_bridge["data"]["nb_fiches_1m"] >= 2
+                    and "thermodynamique" in r_1m_bridge["synthese"].lower()
+                    and r_1m_int is not None and any("red-teaming" in x.lower() for x in r_1m_int["data"]["leviers"])
+                ),
+                f"bridge={r_1m_bridge['faits'] if r_1m_bridge else None} | int={r_1m_int['data']['leviers'] if r_1m_int else None}",
+            )
+        finally:
+            pont_1m.close()
+            sub_1m.close()
+
     print("=" * 84)
     print(f"RÉSULTAT SUITE TDD JOUR 1 (ISA V3 · 5 CAS + MATRICES + FOCUS + N5-N6 + LIVE + SYM + EWLD) : {passed}/{total} PASS (0 token)")
     print("=" * 84)

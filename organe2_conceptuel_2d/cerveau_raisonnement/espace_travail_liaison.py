@@ -67,6 +67,7 @@ class MiniMondeTisse:
     nb_fiches_1m: int = 0
     nb_aretes_locales: int = 0
     nb_faits_enonce: int = 0
+    fiches_mobilisees: List[str] = field(default_factory=list)
     lois_generiques: List[str] = field(default_factory=list)
     aretes_signees: List[Tuple[str, str, str, int, str]] = field(default_factory=list)
 
@@ -207,25 +208,68 @@ class EspaceTravailLiaison:
             _add(s, r, o, exp="prémisse de l'énoncé", poids=1.0, neg=(sgn < 0))
             mm.nb_faits_enonce += 1
 
-        # 2. Liens horizontaux des top-fiches du substrat 1M (uniquement les 6 plus pertinentes via sonder_top_k !)
+        # 2. Mobilisation RÉELLE des top-fiches du million (`sonder_top_k`) + expansion 2e saut sur les liens OR !
+        _NOISY_CIBLES = re.compile(r"\((?:HAL|DOAJ|arXiv|PubMed|Wiki|OpenAlex|Crossref)|^(?:souvent|parfois|toujours|generalement)$", re.I)
         if self.substrat_2d is not None and concepts and hasattr(self.substrat_2d, "sonder_top_k"):
-            try:
-                hits = self.substrat_2d.sonder_top_k(" ".join(concepts[:6]), k=6)
-                for item in hits:
-                    fiche = item[0] if isinstance(item, tuple) else item
-                    cname = getattr(fiche, "concept", "")
+            seen_fids: Set[str] = set()
+            frontier_queries = [" ".join(concepts[:6])] + [c for c in concepts[:3]]
+            second_hop_targets: List[str] = []
+
+            def _ingerer_hits(hits_list: List[dict], allow_expand: bool) -> None:
+                for item in hits_list:
+                    if not isinstance(item, dict):
+                        continue
+                    fiche = item.get("fiche")
+                    fid = str(item.get("fiche_id") or "")
+                    if fiche is None or (fid and fid in seen_fids):
+                        continue
+                    if fid:
+                        seen_fids.add(fid)
+                    cname = str(getattr(fiche, "concept", "") or "").strip()
+                    tier = str(item.get("tier") or getattr(fiche, "tier", "SEUIL"))
+                    if not cname:
+                        continue
+                    mm.nb_fiches_1m += 1
+                    mm.fiches_mobilisees.append(f"{cname} [{tier}]")
+
+                    # 2A. Liens horizontaux structurés de la fiche (en filtrant les tags de source bruités)
                     horiz = getattr(fiche, "horizontal", None) or []
-                    if cname:
-                        mm.nb_fiches_1m += 1
-                    for lh in horiz[:5]:
-                        rel = getattr(lh, "relation", "IMPLIQUE")
-                        cib = getattr(lh, "cible", "")
-                        det = getattr(lh, "detail", "")
-                        if cname and cib:
-                            _add(cname, rel, cib, exp=det, poids=0.92)
+                    for lh in horiz[:6]:
+                        rel = str(getattr(lh, "relation", "IMPLIQUE") or "IMPLIQUE")
+                        cib = str(getattr(lh, "cible", "") or "").strip()
+                        det = str(getattr(lh, "detail", "") or "").strip()
+                        if not cib or _NOISY_CIBLES.search(cib):
+                            continue
+                        _add(cname, rel, cib, exp=det or f"fiche {tier} « {cname} »", poids=0.95 if tier == "OR" else 0.72)
+                        mm.nb_aretes_locales += 1
+                        if allow_expand and tier == "OR" and len(second_hop_targets) < 4:
+                            second_hop_targets.append(cib)
+
+                    # 2B. Extraction causale à la volée depuis le texte vertical (dimensions + determinants)
+                    vert = getattr(fiche, "vertical", None)
+                    if vert is not None:
+                        v_txt = " ".join((getattr(vert, "dimensions", None) or [])[:1] + (getattr(vert, "determinants", None) or [])[:1])
+                        f_liens, _, _ = _extraire_faits_utilisateur(v_txt)
+                        for fs, fr, fo, fsgn in f_liens[:3]:
+                            _add(fs, fr, fo, exp=f"extrait de la fiche {tier} « {cname[:55]} »", poids=0.80, neg=(fsgn < 0))
                             mm.nb_aretes_locales += 1
-            except Exception:
-                pass
+
+            for q_sub in frontier_queries[:3]:
+                try:
+                    hits = self.substrat_2d.sonder_top_k(q_sub, top_k=4, seuil=0.25)
+                    _ingerer_hits(hits, allow_expand=True)
+                except Exception:
+                    pass
+                if mm.nb_fiches_1m >= 8:
+                    break
+
+            # 2e saut dans les fiches OR du million (relie Fiche OR A -> Fiche OR B -> Fiche OR C !)
+            for tgt in second_hop_targets[:3]:
+                try:
+                    hits2 = self.substrat_2d.sonder_top_k(tgt, top_k=2, seuil=0.45)
+                    _ingerer_hits(hits2, allow_expand=False)
+                except Exception:
+                    pass
 
         # 3. Voisinage causal ciblé (1 saut sortant + entrant) dans Causal v10 + ConceptNet 3,42M sur C:
         for c in concepts[:5]:
@@ -448,19 +492,29 @@ class EspaceTravailLiaison:
                     leviers[src2] = (pc2 + 1, pe2)
 
         # Aussi inclure les liens explicites trouvés dans le mini-monde (fiches OR + énoncé !)
+        # Attention au sens de `RESOUT` dans les fiches OR : `Biais de confirmation --[RESOUT]--> Red-teaming`
+        # (ou `Red-teaming --[RESOUT]--> Biais de confirmation`) : la cible ou la source est un remède actif !
+        cible_norm = _norm_node(cible)
+        remedes_actifs: Set[str] = set()
         for s, r, o, sgn, exp in mm.aretes_signees:
-            if any(c in o or o in c for c in cands):
+            match_o = (cible_norm and (cible_norm in o or o in cible_norm)) or any(c == o for c in cands)
+            match_s = (cible_norm and (cible_norm in s or s in cible_norm)) or any(c == s for c in cands)
+            if bloquer and r == "resout" and match_s and not match_o:
+                leviers[o] = (leviers.get(o, (0, ""))[0] + 6, exp or f"remède direct `OR` contre « {s} »")
+                remedes_actifs.add(o)
+            elif match_o and not match_s:
                 if bloquer and sgn < 0:
-                    # Un lien déjà inhibiteur ("RESOUT", "EMPECHE") est un levier positif direct !
-                    leviers[s] = (leviers.get(s, (0, ""))[0] + 4, exp or f"opérateur direct `{r}` contre `{o}`")
+                    leviers[s] = (leviers.get(s, (0, ""))[0] + 5, exp or f"opérateur direct `{r}` contre `{o}`")
+                    remedes_actifs.add(s)
                 elif sgn > 0:
                     leviers[s] = (leviers.get(s, (0, ""))[0] + 2, exp or f"maillon causal amont (`{s} --[{r}]--> {o}`)")
 
+        # Filtrer les micro-fragments bruités du backend v10 (ex. "crucial as it")
+        leviers = {k: v for k, v in leviers.items() if not re.search(r"\b(?:as it|it is|there is|this is|that is)\b", k)}
         if not leviers:
             return None
 
         ranked = sorted(leviers.items(), key=lambda kv: -kv[1][0])[:5]
-        verbe = "Réduire / couper" if bloquer else "Renforcer / activer"
         but = f"empêcher / réduire « {cible} »" if bloquer else f"favoriser / obtenir « {cible} »"
 
         lines = [
@@ -469,7 +523,7 @@ class EspaceTravailLiaison:
             "- **Leviers structurels identifiés (classés par pouvoir d'action)** :",
         ]
         for lev, (_sc, exp) in ranked:
-            # Vérifier 1 effet collatéral potentiel de ce levier
+            verbe = "Activer / appliquer" if (lev in remedes_actifs or not bloquer) else "Réduire / couper"
             collat = [obj for _r, obj, _w, _e in self.graphe.voisins_sortants(lev, limit=4, causal_only=True) if obj not in cands]
             col_s = f" *(effet secondaire à surveiller : `{collat[0]}`)*" if collat else ""
             lines.append(f"  • **{verbe} `{lev}`** — {exp}{col_s}")
@@ -479,8 +533,8 @@ class EspaceTravailLiaison:
             "statut_pipeline": "PROUVE",
             "signe_logique": 1,
             "synthese": "\n".join(lines),
-            "faits": [f"{verbe} {lev}" for lev, _ in ranked[:3]],
-            "data": {"cible": cible, "bloquer": bloquer, "leviers": [lev for lev, _ in ranked]},
+            "faits": [f"{'Activer' if (lev in remedes_actifs or not bloquer) else 'Couper'} {lev}" for lev, _ in ranked[:3]],
+            "data": {"cible": cible, "bloquer": bloquer, "leviers": [lev for lev, _ in ranked], "nb_fiches_1m": mm.nb_fiches_1m},
         }
 
     # ------------------------------------------------------------------
@@ -504,22 +558,62 @@ class EspaceTravailLiaison:
                 "faits": [f"{s} --[{r}]--> {o}" for s, r, o, _ in path_cn],
             }
 
-        # 2. Sinon, tisser le mini-monde combinant fiches 1M (OR + SEUIL) + graphe causal et lancer Dijkstra !
+        # 2. Sinon, tisser le mini-monde combinant fiches 1M (OR + SEUIL, avec expansion 2 sauts !) + graphe causal et lancer BFS/Dijkstra !
         mm = self.mobiliser_mini_monde(enonce, concepts_supplementaires=[a, b])
         cands_a = self.graphe._candidats_noeuds(a) or [_norm_node(a)]
         cands_b = self.graphe._candidats_noeuds(b) or [_norm_node(b)]
-        for na in cands_a[:2]:
-            for nb in cands_b[:2]:
-                res = mm.moteur.trouver_chaine_deductive(na, nb, max_profondeur=4, strategie="dijkstra")
-                if res and isinstance(res, list):
-                    steps_s = " → ".join(f"`{f.sujet}` --[{f.relation}]--> `{f.objet}`" for f in res)
+
+        # Construire graphe non-strict sur les nœuds du mini-monde (match par sous-chaîne normalisée sur noms de fiches OR !)
+        all_nodes: Set[str] = set()
+        adj_mm: Dict[str, List[Tuple[str, str, str]]] = collections.defaultdict(list)
+        for s, r, o, _sg, exp in mm.aretes_signees:
+            all_nodes.add(s)
+            all_nodes.add(o)
+            adj_mm[s].append((r, o, exp))
+            adj_mm[o].append((f"INV_{r}", s, exp))
+
+        def _match_nodes(cands: List[str]) -> Set[str]:
+            out_n: Set[str] = set()
+            for n in all_nodes:
+                for c in cands:
+                    if c == n or (len(c) >= 4 and c in n):
+                        out_n.add(n)
+            return out_n
+
+        start_nodes = _match_nodes(cands_a)
+        goal_nodes = _match_nodes(cands_b)
+        if start_nodes and goal_nodes:
+            q_bfs: collections.deque[Tuple[str, List[Tuple[str, str, str, str]]]] = collections.deque()
+            vis: Set[str] = set()
+            for sn in start_nodes:
+                q_bfs.append((sn, []))
+                vis.add(sn)
+            while q_bfs:
+                cur, pth = q_bfs.popleft()
+                if cur in goal_nodes and pth:
+                    steps_s = " → ".join(
+                        f"`{s}` --[{r}]--> `{o}`" + (f" *({e[:90]})*" if e else "")
+                        for s, r, o, e in pth
+                    )
+                    fiches_s = ", ".join(mm.fiches_mobilisees[:4])
                     return {
-                        "mode": "EWLD/PONT_HYBRIDE",
+                        "mode": "EWLD/PONT_FICHES_1M",
                         "statut_pipeline": "PROUVE",
                         "signe_logique": 1,
-                        "synthese": f"🔗 **Liaison hybride Fiches 1M × Graphe Causal (0 token · 100 % C:)** :\n{steps_s}",
-                        "faits": [f"{f.sujet} --[{f.relation}]--> {f.objet}" for f in res],
+                        "synthese": (
+                            f"🔗 **Liaison hybride à travers les fiches 1M d'Alix ({len(pth)} saut(s) · {mm.nb_fiches_1m} fiche(s) mobilisées · 0 token)** :\n"
+                            f"{steps_s}"
+                            + (f"\n- **Fiches 1M mobilisées** : {fiches_s}" if fiches_s else "")
+                        ),
+                        "faits": [f"{s} --[{r}]--> {o}" for s, r, o, _ in pth],
+                        "data": {"nb_fiches_1m": mm.nb_fiches_1m, "fiches": mm.fiches_mobilisees},
                     }
+                if len(pth) >= 4:
+                    continue
+                for r, nxt, exp in adj_mm.get(cur, []):
+                    if nxt not in vis:
+                        vis.add(nxt)
+                        q_bfs.append((nxt, pth + [(cur, r, nxt, exp)]))
         return None
 
     # ------------------------------------------------------------------
