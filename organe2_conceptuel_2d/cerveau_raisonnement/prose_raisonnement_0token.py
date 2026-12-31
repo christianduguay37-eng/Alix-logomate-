@@ -134,6 +134,20 @@ def humaniser_terme(terme: str, avec_article: bool = False) -> str:
         "ecole": "école",
         "cegep": "cégep",
         "universite": "université",
+        "gravite": "gravité",
+        "planetaire": "planétaire",
+        "complexite": "complexité",
+        "interet": "intérêt",
+        "democratie": "démocratie",
+        "separation": "séparation",
+        "biomimetisme": "biomimétisme",
+        "aerodynamique": "aérodynamique",
+        "decision": "décision",
+        "ocean": "océan",
+        "evolution": "évolution",
+        "securite": "sécurité",
+        "memoire": "mémoire",
+        "orbit": "l'orbite",
     }
     txt = raw
     for k, v in acc_map.items():
@@ -250,6 +264,45 @@ def rediger_pont_prose(
             corps += f" ({e_clean[0].lower() + e_clean[1:]})"
         phrases.append(f"{m} {corps}.".strip() if m else _phrase_cap(corps) + ".")
 
+    return " ".join(phrases)
+
+
+def rediger_pont_5m_prose(
+    concept_a: str,
+    concept_b: str,
+    mode_pont: str,
+    ponts: Sequence[Tuple[str, str, str]],
+    pivot: Optional[str] = None,
+) -> str:
+    """Rédige un pont conceptuel vérifié issu des 5M de fiches (intersection directe, citation croisée ou pivot 2 sauts) en prose naturelle."""
+    a_h = humaniser_terme(concept_a)
+    b_h = humaniser_terme(concept_b)
+    if not ponts:
+        return f"Je n'ai pas encore de pont direct vérifié entre {a_h} et {b_h}."
+
+    if mode_pont == "PIVOT_2_SAUTS" and pivot:
+        piv_h = humaniser_terme(pivot)
+        phrases = [f"On peut relier {a_h} à {b_h} en deux étapes via le pivot {piv_h} :"]
+        for title, extrait, _tier in ponts[:2]:
+            ex = (extrait or "").strip().rstrip(".")
+            if ex:
+                phrases.append(f"Du côté de « {title} », {ex[0].lower() + ex[1:] if len(ex) > 1 and not ex[:2].isupper() else ex}.")
+        return " ".join(phrases)
+
+    if mode_pont == "CITATION_DIRECTE":
+        title, extrait, _tier = ponts[0]
+        ex = (extrait or "").strip().rstrip(".")
+        return f"Le lien direct entre {a_h} et {b_h} apparaît dans « {title} » : {ex}."
+
+    # INTERSECTION_5M (1 ou 2 fiches ponts directes qui relient explicitement A et B)
+    t1, ex1, _tier1 = ponts[0]
+    ex1_c = (ex1 or "").strip().rstrip(".")
+    phrases = [f"Le lien entre {a_h} et {b_h} passe directement par « {t1} » : {ex1_c}."]
+    if len(ponts) >= 2:
+        t2, ex2, _tier2 = ponts[1]
+        ex2_c = (ex2 or "").strip().rstrip(".")
+        if ex2_c and norm_ascii(t2) != norm_ascii(t1):
+            phrases.append(f"Ce pont est aussi éclairé par « {t2} » : {ex2_c}.")
     return " ".join(phrases)
 
 

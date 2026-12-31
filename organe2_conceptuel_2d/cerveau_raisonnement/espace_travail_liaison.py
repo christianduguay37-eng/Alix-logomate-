@@ -42,6 +42,7 @@ from .prose_raisonnement_0token import (
     rediger_cascade_prose,
     rediger_diagnostic_prose,
     rediger_intervention_prose,
+    rediger_pont_5m_prose,
     rediger_pont_prose,
 )
 
@@ -511,29 +512,240 @@ class EspaceTravailLiaison:
         }
 
     # ------------------------------------------------------------------
-    # MOUVEMENT 4 : PONT HYBRIDE (1M FICHES OR + 3,45M ARÊTES + DIJKSTRA)
+    # MOUVEMENT 4 : PONT HYBRIDE 5 PALIERS (OR + INTERSECTION 5M + CITATION + 3,45M ARÊTES + PIVOT 2 SAUTS)
     # ------------------------------------------------------------------
 
-    def relier_hybride(self, a: str, b: str, enonce: str) -> Optional[Dict[str, Any]]:
-        """Relie A et B en croisant les liens horizontaux du million de fiches ET les 3,45M d'arêtes !"""
-        # 1. Essayer le BFS rapide sur 3,45M arêtes
-        path_cn = self.graphe.trouver_pont(a, b, max_hops=3)
-        if path_cn:
-            prose_p = rediger_pont_prose(a, b, path_cn)
-            return {
-                "mode": "EWLD/PONT_HYBRIDE",
-                "statut_pipeline": "PROUVE",
-                "signe_logique": 1,
-                "synthese": prose_p,
-                "faits": [f"{s} --[{r}]--> {o}" for s, r, o, _ in path_cn],
-            }
+    _NOISY_BRIDGE_TITLE = re.compile(
+        r"\b(?:par pays|liste des?|list of|homonymie|disambiguation|album|chanson|episode|saison|film\b|serie\b|dribbles?)\b",
+        re.I,
+    )
+    _FR_ENCYCLO_CARTS = frozenset({"cathedrale_wiki_fr", "web_wiki_fr_equilibre", "web_wiki_fr_div_live", "web_wiki_vital_live", "web_wikibooks_fr_live", "web_wikiversity_fr_live"})
+    _EN_ENCYCLO_CARTS = frozenset({"web_wiki_en_equilibre", "web_wiki_en_div_live", "cathedrale_wiki_simple_en", "cathedrale_openstax", "cathedrale_manuels_logique", "cathedrale_savoirs", "cathedrale_openphi", "cathedrale_generics"})
 
-        # 2. Sinon, tisser le mini-monde combinant fiches 1M (OR + SEUIL, avec expansion 2 sauts !) + graphe causal et lancer BFS/Dijkstra !
+    def _expand_bridge_tokens(self, expr: str) -> List[str]:
+        """Extrait les tokens focaux spécifiques d'un côté du pont + équivalents bilingues FR<->EN."""
+        raw_toks = [w for w in re.findall(r"[a-z0-9_-]{3,}", norm_ascii(expr)) if w not in _STOP_CONCEPTS]
+        out: List[str] = []
+        seen: Set[str] = set()
+
+        def _push(t: str) -> None:
+            tn = norm_ascii(t).strip()
+            if len(tn) >= 3 and tn not in _STOP_CONCEPTS and tn not in seen:
+                seen.add(tn)
+                out.append(tn)
+
+        for w in raw_toks:
+            _push(w)
+            if len(w) > 4 and w.endswith(("s", "x")):
+                _push(w[:-1])
+            if w in _FR_TO_EN:
+                for en in _FR_TO_EN[w]:
+                    _push(en)
+            elif len(w) > 4 and w.endswith("s") and w[:-1] in _FR_TO_EN:
+                for en in _FR_TO_EN[w[:-1]]:
+                    _push(en)
+        # Trier par rareté IDF si le substrat 5M est disponible (mots les plus distinctifs en premier)
+        if self.substrat_2d is not None and hasattr(self.substrat_2d, "_token_idf"):
+            out.sort(key=lambda t: (-self.substrat_2d._token_idf(t), -len(t)))
+        return out[:8]
+
+    @staticmethod
+    def _best_connecting_excerpt(fiche: Any, toks_a: Sequence[str], toks_b: Sequence[str]) -> Tuple[str, bool]:
+        """Extrait la meilleure phrase CDDI de la fiche qui relie A et B (ou sa dimension principale)."""
+        vert = getattr(fiche, "vertical", None)
+        sents: List[str] = []
+        if vert is not None:
+            for grp in (getattr(vert, "dimensions", None) or [], getattr(vert, "determinants", None) or [], getattr(vert, "indicateurs", None) or []):
+                for seg in grp:
+                    for s in re.split(r"(?<=[.!?])\s+", str(seg or "").strip()):
+                        if len(s) >= 20:
+                            sents.append(s)
+        for lh in (getattr(fiche, "horizontal", None) or [])[:3]:
+            det = str(getattr(lh, "detail", "") or "").strip()
+            if len(det) >= 20:
+                sents.append(det)
+
+        ta = [t for t in toks_a if len(t) >= 3]
+        tb = [t for t in toks_b if len(t) >= 3]
+        for s in sents:
+            sn = norm_ascii(s)
+            if any(t in sn for t in ta) and any(t in sn for t in tb):
+                return s[:280], True
+        # Sinon combiner jusqu'à 2 phrases qui couvrent ensemble A et B
+        sa_hit = next((s for s in sents if any(t in norm_ascii(s) for t in ta)), "")
+        sb_hit = next((s for s in sents if any(t in norm_ascii(s) for t in tb) and s != sa_hit), "")
+        if sa_hit and sb_hit:
+            return f"{sa_hit[:180].rstrip('.')}. {sb_hit[:180]}", True
+        if sents:
+            return sents[0][:260], False
+        return "", False
+
+    def _chercher_pont_intersection_5m(self, a: str, b: str, toks_a: List[str], toks_b: List[str]) -> Optional[Dict[str, Any]]:
+        """Palier 2 : Intersection directe O(min(df_A, df_B)) sur `idx_tokens` des 5 000 000 de fiches."""
+        if self.substrat_2d is None or not toks_a or not toks_b:
+            return None
+        conn = getattr(self.substrat_2d, "_conn", None)
+        if conn is None:
+            return None
+
+        # Limiter aux top-5 tokens distinctifs de chaque côté pour garder SQLite < 10 ms
+        qa_t = [t for t in toks_a if t not in set(toks_b)][:5] or toks_a[:4]
+        qb_t = [t for t in toks_b if t not in set(toks_a)][:5] or toks_b[:4]
+        if not qa_t or not qb_t:
+            return None
+
+        ph_a = ",".join("?" for _ in qa_t)
+        ph_b = ",".join("?" for _ in qb_t)
+        try:
+            rows = conn.execute(
+                f"""
+                SELECT DISTINCT f.fiche_id, f.tier, f.cartouche, f.concept
+                FROM idx_tokens t1
+                JOIN idx_tokens t2 ON t1.fiche_id = t2.fiche_id
+                JOIN fiches f ON f.fiche_id = t1.fiche_id
+                WHERE t1.tok IN ({ph_a}) AND t2.tok IN ({ph_b})
+                ORDER BY (f.tier='OR') DESC,
+                         (f.cartouche IN ('cathedrale_wiki_fr','web_wiki_fr_equilibre','web_wiki_fr_div_live','web_wikibooks_fr_live','web_wikiversity_fr_live')) DESC,
+                         (f.cartouche IN ('web_wiki_en_equilibre','cathedrale_wiki_simple_en','cathedrale_openstax','cathedrale_manuels_logique','cathedrale_savoirs','cathedrale_openphi','cathedrale_generics')) DESC
+                LIMIT 32
+                """,
+                qa_t + qb_t,
+            ).fetchall()
+        except Exception:
+            return None
+
+        if not rows:
+            return None
+
+        scored: List[Tuple[float, str, str, str]] = []
+        for fid, tier, cart, concept in rows:
+            if self._NOISY_BRIDGE_TITLE.search(str(concept or "")):
+                continue
+            fiche = self.substrat_2d.get_fiche(fid)
+            if fiche is None:
+                continue
+            full_n = norm_ascii(f"{fiche.concept} {' '.join(fiche.champ_lexical)} {fiche.vertical.all_text()}")
+            has_a = any(t in full_n for t in toks_a)
+            has_b = any(t in full_n for t in toks_b)
+            if not (has_a and has_b):
+                continue
+
+            excerpt, both_in_vert = self._best_connecting_excerpt(fiche, toks_a, toks_b)
+            if len(excerpt) < 20:
+                continue
+
+            c_n = norm_ascii(fiche.concept)
+            t_a = any(t in c_n for t in toks_a)
+            t_b = any(t in c_n for t in toks_b)
+
+            sc = 0.0
+            if tier == "OR":
+                sc += 6.0
+            if t_a and t_b:
+                sc += 4.5
+            elif t_a or t_b:
+                sc += 2.0
+            if both_in_vert:
+                sc += 3.5
+            if cart in self._FR_ENCYCLO_CARTS:
+                sc += 3.0
+            elif cart in self._EN_ENCYCLO_CARTS:
+                sc += 2.0
+            elif str(cart).startswith(("web_hal_", "web_doaj_")):
+                sc += 0.6
+            else:
+                sc += 0.2
+            # Pénaliser les titres très longs d'articles académiques étroits
+            if len(fiche.concept) > 80 and tier != "OR":
+                sc -= 1.2
+            scored.append((sc, fiche.concept, excerpt, tier))
+
+        if not scored:
+            return None
+        scored.sort(key=lambda x: -x[0])
+        top_bridges = [(c, ex, tr) for _sc, c, ex, tr in scored[:2]]
+        prose = rediger_pont_5m_prose(a, b, "INTERSECTION_5M", top_bridges)
+        return {
+            "mode": "EWLD/PONT_INTERSECTION_5M",
+            "statut_pipeline": "PROUVE",
+            "signe_logique": 1,
+            "synthese": prose,
+            "faits": [f"{a} <--[{c}]--> {b}" for c, _ex, _tr in top_bridges],
+            "data": {"nb_fiches_1m": len(top_bridges), "fiches": [f"{c} [{tr}]" for c, _ex, tr in top_bridges]},
+        }
+
+    def _chercher_pont_citation_ou_pivot(self, a: str, b: str, toks_a: List[str], toks_b: List[str]) -> Optional[Dict[str, Any]]:
+        """Palier 3 & 5 : Citation croisée directe dans Fiche A / Fiche B, sinon pivot conceptuel rare (2 sauts)."""
+        if self.substrat_2d is None or not hasattr(self.substrat_2d, "sonder_top_k"):
+            return None
+
+        hits_a = self.substrat_2d.sonder_top_k(a, top_k=3, seuil=0.40)
+        hits_b = self.substrat_2d.sonder_top_k(b, top_k=3, seuil=0.40)
+        if not hits_a or not hits_b:
+            return None
+
+        # Palier 3 : Fiche A mentionne directement B (ou Fiche B mentionne directement A) dans son corps CDDI !
+        for h_list, other_toks in ((hits_a, toks_b), (hits_b, toks_a)):
+            for h in h_list:
+                f = h["fiche"]
+                v_txt = f.vertical.all_text() + " " + " ".join(f"{lh.cible} {lh.detail}" for lh in f.horizontal)
+                vn = norm_ascii(v_txt)
+                if any(t in vn for t in other_toks):
+                    excerpt, _ = self._best_connecting_excerpt(f, toks_a, toks_b)
+                    if len(excerpt) >= 22:
+                        prose = rediger_pont_5m_prose(a, b, "CITATION_DIRECTE", [(f.concept, excerpt, h.get("tier", "SEUIL"))])
+                        return {
+                            "mode": "EWLD/PONT_CITATION_5M",
+                            "statut_pipeline": "PROUVE",
+                            "signe_logique": 1,
+                            "synthese": prose,
+                            "faits": [f"{f.concept} relie {a} et {b}"],
+                            "data": {"nb_fiches_1m": 1, "fiches": [f"{f.concept} [{h.get('tier', 'SEUIL')}]"]},
+                        }
+
+        # Palier 5 : Pivot conceptuel rare partagé (A -> Pivot M -> B, df(M) <= 4000 pour zéro coïncidence banale !)
+        fa, fb = hits_a[0]["fiche"], hits_b[0]["fiche"]
+        ta_body = {w for w in re.findall(r"[a-z]{5,}", norm_ascii(fa.vertical.all_text())) if w not in _STOP_CONCEPTS}
+        tb_body = {w for w in re.findall(r"[a-z]{5,}", norm_ascii(fb.vertical.all_text())) if w not in _STOP_CONCEPTS}
+        shared = (ta_body & tb_body) - set(toks_a) - set(toks_b)
+        if shared and hasattr(self.substrat_2d, "_token_df"):
+            rare_pivots: List[Tuple[int, str]] = []
+            for tok in shared:
+                df = self.substrat_2d._token_df(tok)
+                if 5 <= df <= 4000:
+                    rare_pivots.append((df, tok))
+            if rare_pivots:
+                rare_pivots.sort(key=lambda x: x[0])
+                piv_tok = rare_pivots[0][1]
+                ex_a, _ = self._best_connecting_excerpt(fa, [piv_tok], toks_a)
+                ex_b, _ = self._best_connecting_excerpt(fb, [piv_tok], toks_b)
+                if ex_a and ex_b:
+                    prose = rediger_pont_5m_prose(
+                        a, b, "PIVOT_2_SAUTS",
+                        [(fa.concept, ex_a, hits_a[0].get("tier", "SEUIL")), (fb.concept, ex_b, hits_b[0].get("tier", "SEUIL"))],
+                        pivot=piv_tok,
+                    )
+                    return {
+                        "mode": "EWLD/PONT_PIVOT_2SAUTS",
+                        "statut_pipeline": "PROUVE",
+                        "signe_logique": 1,
+                        "synthese": prose,
+                        "faits": [f"{fa.concept} -> {piv_tok} -> {fb.concept}"],
+                        "data": {"nb_fiches_1m": 2, "pivot": piv_tok, "fiches": [fa.concept, fb.concept]},
+                    }
+        return None
+
+    def relier_hybride(self, a: str, b: str, enonce: str) -> Optional[Dict[str, Any]]:
+        """Relie A et B en croisant : (1) fiches OR 1-2 sauts, (2) intersection directe 5M `idx_tokens`,
+        (3) citation croisée 5M, (4) graphe causal/ConceptNet 3,45M bilingue, (5) pivot conceptuel rare 2 sauts."""
+        toks_a = self._expand_bridge_tokens(a)
+        toks_b = self._expand_bridge_tokens(b)
+
+        # Palier 1 : Mini-monde OR (chaîne horizontale curatée 1 saut direct prioritaire ; 2-4 sauts en secours)
         mm = self.mobiliser_mini_monde(enonce, concepts_supplementaires=[a, b])
         cands_a = self.graphe._candidats_noeuds(a) or [_norm_node(a)]
         cands_b = self.graphe._candidats_noeuds(b) or [_norm_node(b)]
 
-        # Construire graphe non-strict sur les nœuds du mini-monde (match par sous-chaîne normalisée sur noms de fiches OR !)
         all_nodes: Set[str] = set()
         adj_mm: Dict[str, List[Tuple[str, str, str]]] = collections.defaultdict(list)
         for s, r, o, _sg, exp in mm.aretes_signees:
@@ -552,6 +764,7 @@ class EspaceTravailLiaison:
 
         start_nodes = _match_nodes(cands_a)
         goal_nodes = _match_nodes(cands_b)
+        mm_fallback_res: Optional[Dict[str, Any]] = None
         if start_nodes and goal_nodes:
             q_bfs: collections.deque[Tuple[str, List[Tuple[str, str, str, str]]]] = collections.deque()
             vis: Set[str] = set()
@@ -562,7 +775,7 @@ class EspaceTravailLiaison:
                 cur, pth = q_bfs.popleft()
                 if cur in goal_nodes and pth:
                     prose_1m = rediger_pont_prose(a, b, pth)
-                    return {
+                    cand_res = {
                         "mode": "EWLD/PONT_FICHES_1M",
                         "statut_pipeline": "PROUVE",
                         "signe_logique": 1,
@@ -570,12 +783,48 @@ class EspaceTravailLiaison:
                         "faits": [f"{s} --[{r}]--> {o}" for s, r, o, _ in pth],
                         "data": {"nb_fiches_1m": mm.nb_fiches_1m, "fiches": mm.fiches_mobilisees},
                     }
+                    # Un lien direct 1 saut sortant (non INV_) gagne immédiatement ; les chaînes >= 2 sauts attendent Palier 2
+                    if len(pth) == 1 and not pth[0][1].startswith("INV_"):
+                        return cand_res
+                    mm_fallback_res = cand_res
+                    break
                 if len(pth) >= 4:
                     continue
                 for r, nxt, exp in adj_mm.get(cur, []):
                     if nxt not in vis:
                         vis.add(nxt)
                         q_bfs.append((nxt, pth + [(cur, r, nxt, exp)]))
+
+        # Palier 2 : Intersection directe O(min(df)) sur les 5 000 000 de fiches (`idx_tokens`)
+        r_5m = self._chercher_pont_intersection_5m(a, b, toks_a, toks_b)
+        if r_5m is not None:
+            return r_5m
+
+        # Secours Palier 1B (chaîne 2-4 sauts dans le mini-monde)
+        if mm_fallback_res is not None:
+            return mm_fallback_res
+
+        # Palier 3 : Citation croisée directe dans Fiche A / Fiche B (ou Palier 5 pivot rare si Palier 4 vide)
+        r_cit_or_piv = self._chercher_pont_citation_ou_pivot(a, b, toks_a, toks_b)
+        if r_cit_or_piv is not None and r_cit_or_piv["mode"] == "EWLD/PONT_CITATION_5M":
+            return r_cit_or_piv
+
+        # Palier 4 : BFS rapide sur les 3,45M d'arêtes locales Causal v10 + ConceptNet (enrichi FR<->EN)
+        path_cn = self.graphe.trouver_pont(a, b, max_hops=3)
+        if path_cn:
+            prose_p = rediger_pont_prose(a, b, path_cn)
+            return {
+                "mode": "EWLD/PONT_HYBRIDE",
+                "statut_pipeline": "PROUVE",
+                "signe_logique": 1,
+                "synthese": prose_p,
+                "faits": [f"{s} --[{r}]--> {o}" for s, r, o, _ in path_cn],
+            }
+
+        # Palier 5 : Pivot conceptuel rare 2 sauts (si trouvé)
+        if r_cit_or_piv is not None:
+            return r_cit_or_piv
+
         return None
 
     # ------------------------------------------------------------------
@@ -625,11 +874,12 @@ class EspaceTravailLiaison:
             if r_int is not None:
                 return r_int
 
-        # 4. Pont hybride ("Quel est le lien entre A et B ?", "Relie A et B")
+        # 4. Pont hybride ("Quel est le lien entre A et B ?", "Relie A et B", "Quel rapport entre A et B ?")
         m_rel = re.match(
-            r"^(?:quel\s+est\s+le\s+lien\s+entre|relie|comment\s+sont\s+lies?|pont\s+entre|lien\s+entre)\s+"
-            r"([^?]{2,45}?)\s+(?:et|avec|and)\s+([^?]{2,45})\??$",
-            ql,
+            r"^(?:quel\s+est\s+le\s+lien\s+entre|quel\s+(?:est\s+le\s+)?rapport\s+entre|explique(?:-moi)?\s+le\s+lien\s+entre|relie|comment\s+sont\s+li[eé]s?|pont\s+entre|lien\s+entre)\s+"
+            r"([^?]{2,60}?)\s+(?:et|avec|and)\s+([^?]{2,60})\??$",
+            q.strip(),
+            re.I,
         )
         if m_rel:
             r_pont = self.relier_hybride(m_rel.group(1).strip(), m_rel.group(2).strip(), q)
