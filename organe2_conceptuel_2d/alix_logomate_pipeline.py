@@ -51,6 +51,7 @@ from cascade_sources_0llm import CascadeSources0LLM
 from competences_operationnelles import executer_competence_operationnelle
 from cycle_circadien_sommeil_0token import CycleSommeilLogomate
 from distillateur_amont_0llm import distiller_en_alix_2d_0llm
+from double_stric import MoteurDoubleSTRIC
 from etat_interne_veralume import EtatInterneVeralume, detecter_signal_humain
 from executeur_outils_pc import ExecuteurOutilsPC, ResultatOutilPC
 from immunite_logomate import ImmuniteLogomate
@@ -83,8 +84,14 @@ from sculpteur_salle_3d import SculpteurSalle3D
 
 
 def _find_organe_dir(rel_name: str) -> Optional[Path]:
-    """Résout proprement un organe qu'il soit sur C:\\Alix ou sur la clé USB D:\\."""
-    for root in (Path(r"C:\Alix"), Path("D:\\")):
+    """Résout proprement un organe en PRIORITÉ absolue sur C: (100 % autonome sans clé USB D:)."""
+    here = Path(__file__).resolve().parent
+    for root in (
+        here / "memoire" / "organes_autonomes",
+        Path(r"C:\Alix\Alix_Souveraine\memoire\organes_autonomes"),
+        Path(r"C:\Alix"),
+        Path("D:\\"),
+    ):
         cand = root / rel_name
         if cand.exists():
             return cand
@@ -259,6 +266,7 @@ class AlixLogomatePipeline:
         self.dir_ts = _find_organe_dir("Traducteur_Sens")
         self.dir_v4 = _find_organe_dir("Cerveau_Alix_V4")
         self.dir_ccore = _find_organe_dir("C_Alix_Core")
+        self.dir_ccore_py = _find_organe_dir("c_alix_core_py")
         self.dir_ksil = _find_organe_dir("Modele_KSIL_Sans_Tokens")
         self.dir_eco = _find_organe_dir("Moteur_Predictif_Ecosystemique")
         self.dir_unif = _find_organe_dir(r"SAUVEGARDE_ALIX\Cerveau Alix\_Unification_Alix\src")
@@ -272,6 +280,7 @@ class AlixLogomatePipeline:
             self.dir_ts.parent if self.dir_ts else None,
             self.dir_v4,
             (self.dir_v4 / "c_alix_core") if self.dir_v4 else None,
+            self.dir_ccore_py,
             (self.dir_v4 / "capacites_forgees") if self.dir_v4 else None,
             self.dir_ccore,
             self.dir_ksil,
@@ -300,6 +309,13 @@ class AlixLogomatePipeline:
         self.analyseur_discours = AnalyseurDiscours0Token()
         self.cortex_isa_v3 = CortexISAV3(ledger_path=self.substrat_2d.store_dir / "isa_v3_patches.jsonl")
         self.pont_raisonnement = PontRaisonnementAutonome(substrat_2d=self.substrat_2d)
+        # Moteur Délibératif Double STRIC (V1..V5, O4≻O3≻O2≻O1≻O5, 85 Skills VERALUME, Évaluateur Anti-Récidive sur C:)
+        self.moteur_double_stric = MoteurDoubleSTRIC(
+            substrat_2d=self.substrat_2d,
+            immunite=self.immunite,
+            eval_db_path=self.substrat_2d.store_dir / "evaluateur_reponses.sqlite",
+            persist_eval=True,
+        )
 
         # Handles des organes Amont 0-token
         self._lmh_normalize = None
@@ -344,6 +360,11 @@ class AlixLogomatePipeline:
         if self._ksil_os is not None:
             try:
                 self._ksil_os.close()
+            except Exception:
+                pass
+        if getattr(self, "moteur_double_stric", None) is not None:
+            try:
+                self.moteur_double_stric.close()
             except Exception:
                 pass
 
@@ -459,7 +480,7 @@ class AlixLogomatePipeline:
             pass
 
     def _init_c_core(self) -> None:
-        if self.dir_ccore is None or self.dir_v4 is None:
+        if self.dir_ccore is None:
             return
         dll_p = self.dir_ccore / "alix_core.dll"
         if not dll_p.exists():
@@ -542,6 +563,9 @@ class AlixLogomatePipeline:
             "analyseur_discours_comprehension_0token": True,
             "cortex_isa_v3_80primitives_karttunen": True,
             "cerveau_raisonnement_autonome_C": self.pont_raisonnement.stats(),
+            "double_stric_deliberatif_0token": True,
+            "skills_veralume_79_C": self.moteur_double_stric.registre_skills.stats(),
+            "evaluateur_reponses_anti_recidive": self.moteur_double_stric.evaluateur.stats(),
             "memoire_procedurale_playbooks_mmap": self.memoire_procedurale is not None and self.memoire_procedurale.stats()["total_procedures"] > 0,
             "c_core_10_cartouches_dll": self._c_bridge is not None,
             "arborescence_v15_lazy": self._arbo_available,
@@ -700,7 +724,7 @@ class AlixLogomatePipeline:
                         amb_toks == ["sa"]
                         and bool(
                             re.search(
-                                r"\b(?:sur|dans|avec|pour|de|a|à|par|sans|contre|vers|sous|selon|malgre|malgré|pourquoi|sortir|prendre|garder|perdre|montrer|laisser|proteger|protéger|payer|vendre|changer|verifier|vérifier|suivre|reduire|réduire|augmenter|doubler|couper|fermer|ouvrir|tenir|donner|mettre|faire)\s+sa\s+[a-zà-ÿ]{3,}|\bsa\s+propre\s+[a-zà-ÿ]{3,}",
+                                r"\b(?:est|etait|était|sera|devient|reste|sur|dans|avec|pour|de|a|à|par|sans|contre|vers|sous|selon|malgre|malgré|pourquoi|sortir|prendre|garder|perdre|montrer|laisser|proteger|protéger|payer|vendre|changer|verifier|vérifier|suivre|reduire|réduire|augmenter|doubler|couper|fermer|ouvrir|tenir|donner|mettre|faire)\s+sa\s+[a-zà-ÿ]{3,}|\bsa\s+propre\s+[a-zà-ÿ]{3,}",
                                 low_m1,
                             )
                         )
@@ -1546,9 +1570,54 @@ class AlixLogomatePipeline:
         return self.executeur_pc.executer(op_pc, confirm_fn=confirm_fn)
 
     def repondre(self, question: str, auto_apprendre: bool = True) -> Dict[str, Any]:
+        # 0. Méta-commandes Double STRIC (inspection skills, bilan évaluateur, correction humaine anti-récidive)
+        meta_cmd = self.moteur_double_stric.traiter_meta_commande(question)
+        if meta_cmd is not None:
+            preuve_m = PreuveAmont(
+                question_brute=question,
+                question_normalisee=question,
+                organe_source=meta_cmd["organe"],
+                statut=meta_cmd["statut"],
+                signe_logique=meta_cmd["signe"],
+                synthese_niveau0=meta_cmd["reponse"],
+                elapsed_amont_ms=0.5,
+                details={"double_stric_meta": meta_cmd},
+            )
+            return {
+                "question": question,
+                "statut": preuve_m.statut,
+                "organe_source": preuve_m.organe_source,
+                "signe_logique": preuve_m.signe_logique,
+                "tokens_amont": 0,
+                "elapsed_amont_ms": 0.5,
+                "reponse": meta_cmd["reponse"],
+                "synthese_niveau0": meta_cmd["reponse"],
+                "meta_bouche": {"niveau_bouche": 0, "tokens_bouche": 0},
+                "preuve": preuve_m,
+                "double_stric": {"meta_commande": meta_cmd["organe"]},
+                "evaluation_reponse": None,
+                "etat_interne": (self.etat_interne.resume_compact() if self.etat_interne is not None else None),
+                "initiative_proposee": None,
+                "piste_curiosite": None,
+                "recadrage_critique": None,
+                "nouvelle_intention": None,
+                "salle_update": None,
+            }
+
         preuve = self.resoudre_amont(question, auto_apprendre=auto_apprendre)
         assert preuve.tokens_amont == 0, "VIOLATION LOI LOGOMATE : tokens_amont doit être 0"
-        reponse, meta_bouche = self.verbaliser_aval(preuve)
+        reponse_cand, meta_bouche = self.verbaliser_aval(preuve)
+
+        # Clôture Délibérative Interne Double STRIC (V1..V4, O4≻O3≻O2, 85 Skills, Évaluateur & Recyclage réel V4->V2)
+        res_stric = self.moteur_double_stric.deliberer_et_cloturer(question, preuve, reponse_cand)
+        reponse = res_stric.reponse_finale
+        preuve.statut = res_stric.statut_final
+        preuve.organe_source = res_stric.organe_final
+        preuve.signe_logique = res_stric.signe_final
+        preuve.synthese_niveau0 = reponse
+        trace_stric = res_stric.to_trace_dict()
+        if isinstance(preuve.details, dict):
+            preuve.details["double_stric"] = trace_stric
 
         # Pulsation automatique et causale des états internes VERALUME / CPC v13 / Cp-V v3.2 + Curiosité & Esprit Critique
         pulse_etat = None
@@ -1597,6 +1666,8 @@ class AlixLogomatePipeline:
             "synthese_niveau0": preuve.synthese_niveau0,
             "meta_bouche": meta_bouche,
             "preuve": preuve,
+            "double_stric": trace_stric,
+            "evaluation_reponse": trace_stric["evaluation_100"],
             "etat_interne": (self.etat_interne.resume_compact() if self.etat_interne is not None else None),
             "initiative_proposee": (pulse_etat.get("initiative_proposee") if pulse_etat is not None else None),
             "piste_curiosite": (pulse_etat.get("piste_curiosite") if pulse_etat is not None else None),
