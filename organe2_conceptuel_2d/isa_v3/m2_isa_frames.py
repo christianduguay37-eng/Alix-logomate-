@@ -171,7 +171,7 @@ _LEX_PRIMITIVES: List[Tuple[str, str, int, Optional[str]]] = [
     # Normes & Règles (Famille 4)
     (r"\b(?:proscrit|proscrire|interdit|interdire|interdite|defend|prohibe|prohibited|forbidden|banned|outlawed|illegal|illegally)\b", "INTERDIRE", -1, "EMPECHER"),
     (r"\b(?:permet|permettre|(?<!sans\s)permis|autorise|autoriser|autorisee?|legal|legale|legalement|allowed|permitted|legally|can\s+legally)\b", "PERMETTRE", +1, None),
-    (r"\b(?:doit|doivent|faut|oblige|obliger|obligatoire|impose|imposer|imposes?|tenu\s+de|must|mandatory|required|have\s+to)\b", "OBLIGER", +1, "FORCER"),
+    (r"\b(?:doit|doivent|faut|oblige|obliger|obligatoire|impose|imposer|imposes?|tenu\s+de|devient\s+(?:donc\s+)?urgent|est\s+urgent|il\s+importe|il\s+convient|il\s+s'impose|must|mandatory|required|have\s+to|urgent\s+to)\b", "OBLIGER", +1, "FORCER"),
     (r"\b(?:dispense|exempter|exonere|exoneree|exempt|waived)\b", "DISPENSER", +1, None),
     (r"\b(?:sauf\s+si|a\s+moins\s+que|exception|hormis|unless|except)\b", "EXCEPTION_DE", -1, None),
     (r"\b(?:condition|admissible|eligible|requis|requise|provided\s+that)\b", "CONDITION_DE", +1, None),
@@ -204,7 +204,7 @@ _LEX_PRIMITIVES: List[Tuple[str, str, int, Optional[str]]] = [
     (r"\b(?:selon|d'apres|rapporte|according\s+to|reports?)\b", "RAPPORTER", +1, "EPISTEMIQUE"),
     (r"\b(?:prouve|prouver|demontre|proves?|proved)\b", "PROUVER", +1, "REUSSIR"),
     (r"\b(?:refute|refuter|infirme|refutes?|disproves?)\b", "REFUTER", -1, None),
-    (r"\b(?:mesure|mesurer|indique|constate|measures?)\b", "MESURER", +1, None),
+    (r"\b(?:(?<!cette\s)(?<!la\s)(?<!une\s)mesure|mesurer|indique|constate|measures?)\b", "MESURER", +1, None),
     (r"\b(?:definit|definir|designe|signifie|defines?|means?)\b", "DEFINIR", +1, None),
     (r"\b(?:suppose|supposer|presume|assumes?)\b", "SUPPOSER", +1, "EPISTEMIQUE"),
     (r"\b(?:prevoit|prevoir|predit|predicts?|forecasts?)\b", "PREVOIR", +1, None),
@@ -282,7 +282,9 @@ def _detecter_strate(clause: str, modalite: str, prim: str) -> str:
     if modalite == "CONTREFACTUEL":
         return "EXT"
     if prim in ("OBLIGER", "INTERDIRE", "PERMETTRE", "SANCTIONNER") or re.search(
-        r"\b(?:doit|doivent|faut|indispensable|indispensables|inacceptable|meilleur|devrait|should|must|ought)\b", low
+        r"\b(?:doit|doivent|faut|urgent|urgente|indispensable|indispensables|inacceptable|meilleur|devrait|"
+        r"il\s+convient|il\s+importe|il\s+s'impose|il\s+est\s+temps|etendre\s+cette\s+mesure|should|must|ought)\b",
+        low,
     ):
         return "NORM"
     if prim == "DEFINIR" or re.search(r"\b(?:se\s+definit\s+comme|designe|par\s+definition|on\s+appelle|is\s+defined\s+as)\b", low):

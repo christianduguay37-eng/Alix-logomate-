@@ -271,8 +271,8 @@ def _extract_ngrams_1_2(txt: str) -> Set[str]:
     return out
 
 
-def _check_present_vs_ceased(best_fr: FrameISA, question_clean: str) -> Optional[str]:
-    """Patch #2 : Question au présent actuel vs clause projetant CESSER (`t_apres = -1`)."""
+def _check_present_vs_ceased(best_fr: FrameISA, question_clean: str, subj_toks: Optional[Set[str]] = None) -> Optional[str]:
+    """Patch #2 : Question au présent actuel vs clause projetant CESSER (`t_apres = -1`), avec garde Sujet."""
     if best_fr.aspect_op != "CESSER":
         return None
     q_low = norm_ascii(question_clean)
@@ -284,7 +284,28 @@ def _check_present_vs_ceased(best_fr: FrameISA, question_clean: str) -> Optional
     # 2. Anti-FN : si la question demande ELLE-MÊME si c'est fini/annulé/mort ("Is X cancelled/dead/defunct?"), NE PAS inverser !
     if re.search(r"\b(?:cancelled|canceled|ended|dead|died|deceased|defunct|disbanded|retired|abolished|repealed|closed|extinct|former|over|demolished|annule|mort|ferme)\b", q_low):
         return None
-    # 3. Déclencher sur marqueur de persistance présent OU question d'état courant ("is X still...", "does X exist...", "is X on the air", "is X alive/open/legal")
+    # 3. Garde Sujet grammatical (Option 1) : en multi-phrases, le marqueur d'arrêt doit porter sur le Sujet principal
+    #    (ou son pronom sujet nominatif résolu "It/He/She/They"), JAMAIS sur un possessif subordonné ("Its co-founder died",
+    #    "His brother retired") ni sur un personnage/événement secondaire sans lien au sujet de la question !
+    raw_low = norm_ascii(best_fr.raw_clause)
+    if re.match(r"^(?:its|his|her|their)\s+[a-z][a-z'-]+", raw_low):
+        return None
+    if subj_toks:
+        # Vérifier le sujet grammatical qui précède le verbe/marqueur d'arrêt (pas n'importe quel mot en fin de phrase)
+        res_low = norm_ascii(best_fr.resolved_clause or best_fr.raw_clause)
+        m_cess = re.search(
+            r"\b(?:formerly|used\s+to|no\s+longer|ended|cancelled|canceled|disbanded|defunct|abolished|repealed|retired|died|ceased|closed\s+down|shut\s+down|demolished|extinct)\b",
+            res_low,
+        )
+        pre_verb = res_low[: m_cess.start()] if m_cess else res_low
+        pre_toks = _toks_clean(pre_verb)
+        # Si un sujet différent précède le verbe d'arrêt sans contenir le sujet de la question -> bloquer !
+        if pre_toks and not (subj_toks & pre_toks):
+            return None
+        # Vérifier aussi que le sujet de la question apparaît bien dans la clause résolue
+        if not (subj_toks & _toks_clean(res_low)):
+            return None
+    # 4. Déclencher sur marqueur de persistance présent OU question d'état courant
     if re.search(r"\b(?:still|currently|today|now|alive|on\s+the\s+air|exist|exists|open|active|legal|in\s+business|running|together|married|playing|toujours|encore|actuellement|en\s+vigueur)\b", q_low) or re.match(
         r"^(?:is|are|does)\s+[a-z0-9' -]{2,35}\s+(?:a|an|the|in|on|at|still|legal|allowed|open|available|active)\b", q_low
     ):
@@ -777,7 +798,7 @@ class PlanificateurDAG:
                     prim_rel += f"|SEUIL_H({q_hour:g}{op_h}{h_seuil:g})"
 
             # Bonus si la clause porte CESSER sur une question au présent ("still", "currently", etc.)
-            if fr.aspect_op == "CESSER" and _check_present_vs_ceased(fr, q_clean) is not None:
+            if fr.aspect_op == "CESSER" and _check_present_vs_ceased(fr, q_clean, subj_toks=subj_toks) is not None:
                 prim_bonus += 0.35
                 prim_rel += "|CESSER"
 
@@ -836,8 +857,8 @@ class PlanificateurDAG:
                         confiance=round(min(0.98, c_sc), 2),
                     )
 
-            # 2. Patch #2 — Aspectuel CESSER (t_apres = -1) vs question au présent actuel
-            cess_hit = _check_present_vs_ceased(cand_fr, q_clean)
+            # 2. Patch #2 — Aspectuel CESSER (t_apres = -1) vs question au présent actuel (avec garde Sujet !)
+            cess_hit = _check_present_vs_ceased(cand_fr, q_clean, subj_toks=subj_toks)
             if cess_hit is not None:
                 return ResultatPlanDAG(
                     operateur="VERIF",
@@ -950,6 +971,24 @@ class PlanificateurDAG:
                 chaine_preuve=trace,
                 trust_chaine="OR",
                 confiance=round(min(0.95, sc + 0.15), 2),
+            )
+
+        # Option 1 — Porte d'entailment stricte sur VERIF_CONFIRME :
+        # Si le Sujet est présent mais que le noyau du Focus n'est PAS réellement établi dans la phrase candidate
+        # (couverture Focus < 0.34 et pas de même primitive 80), renvoyer NON_MENTIONNE (FOCUS_NON_ETABLI) au lieu d'un fourre-tout CONFIRME !
+        max_focus_cov = max(item[1] for item in top_cands)
+        has_same_prim = any("SAME_PRIM" in item[3] for item in top_cands)
+        if max_focus_cov < 0.34 and not has_same_prim:
+            return ResultatPlanDAG(
+                operateur="VERIF",
+                statut="NON_MENTIONNE",
+                reponse=(
+                    f"FOCUS_NON_ETABLI : le passage parle du sujet, mais n'établit pas le noyau du Focus "
+                    f"(« {focus_q} », couv_focus={max_focus_cov:.0%})."
+                ),
+                chaine_preuve=trace + [f"Porte entailment Focus : couv={max_focus_cov:.2f} < 0.34 -> NON_MENTIONNE"],
+                trust_chaine="AUCUN",
+                confiance=0.0,
             )
 
         return ResultatPlanDAG(

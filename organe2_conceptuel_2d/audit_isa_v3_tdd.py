@@ -297,8 +297,84 @@ def main() -> int:
     r_enum = m4.verifier_sur_texte(p_enum, "Did the festival take place in 2016?")
     check("P1 Anti-FN énumération ('2014, 2016, and 2018') -> VERIF_CONFIRME", r_enum.statut == "VERIF_CONFIRME", r_enum.statut)
 
+    # ==================================================================
+    # TESTS UNITAIRES GÉNÉRAUX : OPTION 1 (PORTE FOCUS + GARDE CESSER) & OPTION 2 (M1/M2/M5 TERRAIN FR)
+    # ==================================================================
+    # 6. M1 garde morphologique anti-charcutage sur mots FR courants ("ailleurs", "devient", "couleurs", "maintient")
+    dec_fr_ok = m1.decoder("Par ailleurs, il devient clair que ces couleurs restent stables et il maintient le cap.")
+    check(
+        "M1 Anti-charcutage Viterbi FR ('ailleurs', 'devient', 'couleurs', 'maintient' intacts)",
+        all(w in dec_fr_ok.texte_normalise.lower() for w in ("ailleurs", "devient", "couleurs", "maintient")),
+        dec_fr_ok.texte_normalise,
+    )
+
+    # 7. M2 : "cette mesure" (politique) != MESURER et "Il devient donc urgent..." -> NORM
+    comp_norm = m2.compiler("Il devient donc urgent d'appliquer cette mesure dès demain.")
+    check(
+        "M2 Strate NORM sur 'Il devient donc urgent' + 'cette mesure' != MESURER",
+        bool(comp_norm.frames) and comp_norm.frames[0].strate == "NORM" and comp_norm.frames[0].primitive != "MESURER",
+        f"strate={comp_norm.frames[0].strate if comp_norm.frames else None} prim={comp_norm.frames[0].primitive if comp_norm.frames else None}",
+    )
+
+    # 8. M4 Porte entailment Focus : sujet présent, Focus absent -> NON_MENTIONNE (jamais fourre-tout CONFIRME)
+    p_subj_only = "Solaris is a port city in northern Italy known for its marble cathedral and medieval harbor."
+    r_focus_miss = m4.verifier_sur_texte(p_subj_only, "Does Solaris host an international spaceport?")
+    check(
+        "M4 Porte entailment Focus (Option 1) : sujet présent, Focus absent -> NON_MENTIONNE",
+        r_focus_miss.statut == "NON_MENTIONNE",
+        f"{r_focus_miss.statut} | {r_focus_miss.reponse}",
+    )
+
+    # 9. M4 Garde Sujet sur P2_CESSER : décès d'un fondateur secondaire ≠ fin de l'organisation
+    p_cess_sec = (
+        "Northwind Foundation is a public charity operating clinics across Ontario. "
+        "Its co-founder Arthur Vance died in 2011 at age eighty."
+    )
+    r_cess_sec = m4.verifier_sur_texte(p_cess_sec, "Is Northwind Foundation still operating clinics?")
+    check(
+        "M4 Garde Sujet P2_CESSER (Option 1) : décès secondaire ne réfute PAS le sujet principal",
+        r_cess_sec.statut == "VERIF_CONFIRME",
+        f"{r_cess_sec.statut} | {r_cess_sec.reponse}",
+    )
+
+    # 10. M5 Élision "Depuis l'..." déclenche POST_HOC + FENETRE_TEMPORELLE_TRONQUEE
+    aud_el = m5.auditer("Depuis l'adoption du nouveau tarif dans le quartier, les plaintes ont chuté de 12 points.")
+    s_el = {s.code for s in aud_el.sauts_illegaux}
+    a_el = {a.code for a in aud_el.angles_morts}
+    check(
+        "M5 Élision 'Depuis l'...' + points sans base -> POST_HOC + FENETRE + DENOMINATEUR",
+        {"POST_HOC_CORRELATION_CAUSALITE"} <= s_el and {"FENETRE_TEMPORELLE_TRONQUEE", "DENOMINATEUR_MANQUANT"} <= a_el,
+        f"sauts={sorted(s_el)} angles={sorted(a_el)}",
+    )
+
+    # 11. M5 Biais de survie + Source juge et partie + Polyphonie extraite (phrase inédite)
+    aud_jp = m5.auditer(
+        "Le revenu moyen a bondi de 18 points parmi ceux qui sont restés dans le programme, "
+        "et les promoteurs déclarent qu'aucun participant ne s'est plaint."
+    )
+    a_jp = {a.code for a in aud_jp.angles_morts}
+    srcs_jp = [s["source"].lower() for s in aud_jp.sources_citees]
+    check(
+        "M5 Biais de survie + Source juge et partie + Polyphonie extraite",
+        {"BIAIS_SURVIE_SELECTION", "SOURCE_JUGE_ET_PARTIE"} <= a_jp and any("promoteur" in s for s in srcs_jp),
+        f"angles={sorted(a_jp)} srcs={srcs_jp}",
+    )
+
+    # 12. M5 Glissement de périmètre + Guillotine de Hume + Critère non falsifiable (phrase inédite)
+    aud_gp = m5.auditer(
+        "Les essais dans trois écoles pilotes locales montrent une baisse des retards. "
+        "Il devient donc urgent d'étendre cette mesure à tous les adultes du pays pour éliminer totalement l'absentéisme."
+    )
+    s_gp = {s.code for s in aud_gp.sauts_illegaux}
+    a_gp = {a.code for a in aud_gp.angles_morts}
+    check(
+        "M5 Glissement de périmètre + Guillotine de Hume + Critère non falsifiable",
+        {"GUILLOTINE_DE_HUME", "GLISSEMENT_PERIMETRE_OBS_VERS_GENERAL"} <= s_gp and "CRITERE_NON_FALSIFIABLE" in a_gp,
+        f"sauts={sorted(s_gp)} angles={sorted(a_gp)}",
+    )
+
     print("=" * 84)
-    print(f"RÉSULTAT SUITE TDD JOUR 1 (ISA V3 · 5 CAS-TORTURE + MATRICES + FOCUS) : {passed}/{total} PASS (0 token)")
+    print(f"RÉSULTAT SUITE TDD JOUR 1 (ISA V3 · 5 CAS-TORTURE + MATRICES + FOCUS + N5-N6) : {passed}/{total} PASS (0 token)")
     print("=" * 84)
     return 0 if passed == total else 1
 

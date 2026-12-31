@@ -61,6 +61,7 @@ class ArbitrageMultiSources:
 class AuditMethodologique:
     texte: str
     strates_par_phrase: List[Dict[str, str]]
+    sources_citees: List[Dict[str, str]]
     negations_partielles: List[Dict[str, str]]
     sauts_illegaux: List[SautIllegal]
     angles_morts: List[AngleMort]
@@ -99,9 +100,36 @@ _GLISSEMENT_ECHELLE_PAT = re.compile(
 
 _CRITERE_NON_FALSIF_PAT = re.compile(
     r"\b(?:pour\s+garantir\s+la\s+s[eé]curit[eé]|pour\s+le\s+bien\s+commun|dans\s+l'int[eé]r[eê]t\s+g[eé]n[eé]ral|"
-    r"pour\s+am[eé]liorer\s+la\s+qualit[eé]|si\s+ca\s+marche\s+c'est\s+la\s+preuve|en\s+toutes\s+circonstances)\b",
+    r"pour\s+am[eé]liorer\s+la\s+qualit[eé]|afin\s+d'[eé]radiquer|pour\s+[eé]radiquer|[eé]liminer\s+totalement|"
+    r"r[eé]soudre\s+d[eé]finitivement|garantir\s+la\s+r[eé]ussite|si\s+ca\s+marche\s+c'est\s+la\s+preuve|en\s+toutes\s+circonstances)\b",
     re.IGNORECASE,
 )
+
+# Nouveaux détecteurs généraux Niveau 5-6 (exposés par crash-test terrain français)
+_BIAIS_SURVIE_SELECTION_PAT = re.compile(
+    r"\b(chez\s+les\s+[a-zà-ÿ]+\s+qui\s+ont\s+(?:termin[eé]|r[eé]ussi|compl[eé]t[eé]|persist[eé]|survecu|surv[eé]cu|continu[eé])|"
+    r"parmi\s+(?:ceux|les\s+[a-zà-ÿ]+)\s+qui\s+(?:sont\s+rest[eé]s|ont\s+termin[eé]|ont\s+r[eé]pondu)|"
+    r"sur\s+les\s+(?:entreprises|projets|[eé]coles)\s+(?:encore\s+actives?|pilotes?|volontaires?)|"
+    r"dans\s+\w+\s+[eé]coles?\s+pilotes?|[eé]chantillon\s+volontaire|auto-s[eé]lection)\b",
+    re.IGNORECASE,
+)
+
+_SOURCE_JUGE_PARTIE_PAT = re.compile(
+    r"\b((?:les?\s+)?(?:directions?|dirigeants?|entreprises?|fabricants?|promoteurs?|auteurs?\s+du\s+r[eè]glement|minist[eè]res?|responsables?)\s+"
+    r"(?:affirment?|assurent?|d[eé]clarent?|soutiennent?|pr[eé]tendent?)\s+qu['e]\s*[^.;!?]{4,90})",
+    re.IGNORECASE,
+)
+
+_MID_POLYPHONIE_PAT = re.compile(
+    r"\b((?:les?\s+)?(?:directions?|dirigeants?|entreprises?|fabricants?|promoteurs?|minist[eè]res?|responsables?|organisateurs?|"
+    r"[eé]tudes?\s+[a-zà-ÿ]+|rapports?|chercheurs?|experts?|t[eé]moins?|auteurs?)\s+"
+    r"(?:affirment?|assurent?|montrent?|indiquent?|estiment?|d[eé]clarent?|soutiennent?|pr[eé]tendent?|sugg[eè]rent?)\s+qu['e]\s*([^.;!?]{4,110}))",
+    re.IGNORECASE,
+)
+
+# Extrapolation de périmètre / population (échantillon étroit / jeunes / autre région -> généralisation à un tout autre public)
+_PERIM_OBS_ETROIT = re.compile(r"\b(?:[eé]coles?\s+pilotes?|primaire|secondaire|adolescents?|enfants?|europ[eé]ennes?|souris|r[eé]gion|local(?:e|es)?)\b", re.I)
+_PERIM_NORM_LARGE = re.compile(r"\b(?:l'ensemble\s+des|tous\s+les|g[eé]n[eé]raliser|[eé]tendre\s+(?:cette\s+mesure|le\s+r[eè]glement)|c[eé]geps?|universit[eé]s?|adultes?|pays\s+entier|national(?:e)?)\b", re.I)
 
 _EQUI_DEF_PAT = re.compile(
     r"\b([a-zà-ÿ]{3,25})\s+(?:se\s+d[eé]finit\s+comme|d[eé]signe|signifie|est\s+d[eé]fini\s+comme|means|is\s+defined\s+as)\s+([^.;!?]{4,90})",
@@ -186,18 +214,49 @@ class CortexAuditMethodologique:
             strates_list.append({"idx": f"P{i}", "strate": st, "note": note, "phrase": s})
 
         # --------------------------------------------------------------
+        # 1B. EXTRACTION DES SOURCES CITÉES (POLYPHONIE — JAMAIS FAIT NU)
+        # --------------------------------------------------------------
+        sources_citees: List[Dict[str, str]] = []
+        seen_src: Set[str] = set()
+        for fr in comp.frames:
+            if fr.source and fr.source != "AUTEUR":
+                k = norm_ascii(fr.source)
+                if k not in seen_src:
+                    seen_src.add(k)
+                    sources_citees.append({
+                        "source": fr.source,
+                        "enonce": fr.raw_clause[:110],
+                        "statut": "ATTRIBUE_UNIQUEMENT (non fait nu)",
+                    })
+        for m_poly in _MID_POLYPHONIE_PAT.finditer(clean):
+            raw_m = m_poly.group(1)
+            prop = m_poly.group(2).strip()
+            # Extraire le syntagme source avant le verbe de parole
+            src_m = re.match(r"^(.+?)\s+(?:affirment?|montrent?|indiquent?|estiment?|d[eé]clarent?|sugg[eè]rent?)\b", raw_m, re.I)
+            src_nom = src_m.group(1).strip() if src_m else raw_m[:40]
+            k = norm_ascii(src_nom)
+            if k not in seen_src:
+                seen_src.add(k)
+                est_jp = bool(_SOURCE_JUGE_PARTIE_PAT.search(raw_m))
+                sources_citees.append({
+                    "source": src_nom,
+                    "enonce": prop[:110],
+                    "statut": "JUGE_ET_PARTIE (auto-déclaration)" if est_jp else "SOURCE_CITEE (encapsulée)",
+                })
+
+        # --------------------------------------------------------------
         # 2. MATRICE DES 4 SAUTS ILLÉGAUX
         # --------------------------------------------------------------
         sauts: List[SautIllegal] = []
         low_all = norm_ascii(clean)
 
-        # Saut 1 : Corrélation / Post hoc ("depuis le déploiement..." / "après que..." -> causalité ou mesure)
-        m_ph = re.search(r"\b(depuis\s+(?:le|la|l'|les)\s+[^,.;!?]{3,55}|apr[eè]s\s+(?:le|la|l')\s+[^,.;!?]{3,50})", clean, re.I)
-        if m_ph and re.search(r"\b(?:bondi|augmente|baisse|chute|donc|imposes?|ajustements?|cause|provoque)\b", low_all):
+        # Saut 1 : Corrélation / Post hoc ("depuis le déploiement / l'interdiction..." -> hausse/baisse ou mesure normative)
+        m_ph = re.search(r"\b(depuis\s+(?:l['’]|(?:le|la|les)\s+)[^,.;!?]{3,75}|apr[eè]s\s+(?:l['’]|(?:le|la|les)\s+)[^,.;!?]{3,65})", clean, re.I)
+        if m_ph and re.search(r"\b(?:bondi|grimpe|augmente|progresse|baisse|chute|recule|diminue|donc|imposes?|urgent|etendre|ajustements?|cause|provoque)\b", low_all):
             sauts.append(SautIllegal(
                 code="POST_HOC_CORRELATION_CAUSALITE",
                 extrait=m_ph.group(1),
-                explication="Glissement post hoc / ASSOCIE_A → CAUSER : une hausse observée « depuis » un déploiement ne prouve pas un lien causal sans groupe témoin ni preuve d'intervention.",
+                explication="Glissement post hoc / ASSOCIE_A → CAUSER : une variation observée « depuis » une mesure ne prouve pas un lien causal sans groupe témoin ni contrôle des facteurs confondants.",
             ))
 
         # Saut 2 : Guillotine de Hume (OBS -> NORM via connecteur conclusif "donc / par conséquent / ainsi")
@@ -205,41 +264,76 @@ class CortexAuditMethodologique:
             norm_s = next((x["phrase"] for x in strates_list if x["strate"] == "NORM"), clean)
             sauts.append(SautIllegal(
                 code="GUILLOTINE_DE_HUME",
-                extrait=norm_s[:110],
-                explication="Guillotine de Hume (OBS → NORM) : le texte déduit une obligation (« doivent être imposés ») à partir d'observations factuelles sans déclarer sa prémisse de valeur ni peser les coûts/alternatives.",
+                extrait=norm_s[:120],
+                explication="Guillotine de Hume (OBS → NORM) : le texte déduit une prescription (« il devient donc urgent / doivent être imposés ») à partir d'observations partielles sans déclarer ses prémisses de valeur ni peser les coûts/alternatives.",
             ))
 
-        # Saut 3 : OBS(local) -> REGLE(universelle)
-        if re.search(r"\b(?:dans\s+ce\s+quartier|une\s+fois|mon\s+voisin|sur\s+cet\s+[eé]chantillon|localement)\b", low_all) and re.search(
-            r"\b(?:tous\s+les|toujours|jamais|partout|universellement|r[eè]gle\s+g[eé]n[eé]rale)\b", low_all
+        # Saut 3 : OBS(local/étroit) -> REGLE/EXTENSION(large/autre population) — Glissement de périmètre !
+        obs_txt = " ".join(x["phrase"] for x in strates_list if x["strate"] == "OBS")
+        norm_txt = " ".join(x["phrase"] for x in strates_list if x["strate"] in ("NORM", "EXT"))
+        m_po = _PERIM_OBS_ETROIT.findall(obs_txt)
+        m_pn = _PERIM_NORM_LARGE.findall(norm_txt or clean)
+        if (m_po and m_pn) or (
+            re.search(r"\b(?:dans\s+ce\s+quartier|une\s+fois|mon\s+voisin|sur\s+cet\s+[eé]chantillon|localement)\b", low_all)
+            and re.search(r"\b(?:tous\s+les|toujours|jamais|partout|universellement|r[eè]gle\s+g[eé]n[eé]rale)\b", low_all)
         ):
+            ext_p = f"OBS({', '.join(dict.fromkeys(m_po[:3]))}) → NORM({', '.join(dict.fromkeys(m_pn[:3]))})" if (m_po and m_pn) else clean[:110]
             sauts.append(SautIllegal(
-                code="OBS_LOCAL_VERS_UNIVERSEL",
-                extrait=clean[:110],
-                explication="Généralisation non justifiée : passage d'une observation locale à une règle universelle sans preuve de représentativité.",
+                code="GLISSEMENT_PERIMETRE_OBS_VERS_GENERAL",
+                extrait=ext_p,
+                explication="Extrapolation de périmètre non justifiée : passage d'observations sur un public/cadre spécifique (ex. écoles pilotes, adolescents, études européennes) à une extension générale sur un autre public (ex. cégeps et universités).",
             ))
 
         # Saut 4 : DEF ou NORM maquillée syntaxiquement en OBS
-        if _VAR_FIGEE_PAT.search(clean) and re.search(r"\b(?:doit|doivent|faut|est|sont)\b", low_all):
+        if _VAR_FIGEE_PAT.search(clean) and re.search(r"\b(?:doit|doivent|faut|est|sont|urgent)\b", low_all):
             m_vf = _VAR_FIGEE_PAT.search(clean)
             sauts.append(SautIllegal(
                 code="DEF_NORM_MAQUILLEE_EN_OBS",
                 extrait=m_vf.group(0) if m_vf else "",
-                explication="Jugement normatif (« indispensables / seul choix ») injecté en adjectif comme s'il s'agissait d'une propriété observable objective.",
+                explication="Jugement normatif (« indispensables / seul choix ») injecté comme s'il s'agissait d'une propriété observable objective.",
             ))
 
         # --------------------------------------------------------------
-        # 3. SCANNER DES 6 ANGLES MORTS (CE QUI EST ABSENT DU TEXTE)
+        # 3. SCANNER DES ANGLES MORTS (CE QUI EST ABSENT / BIAISÉ DANS LE TEXTE)
         # --------------------------------------------------------------
         angles: List[AngleMort] = []
 
-        # Angle mort 1 : Dénominateur manquant (% ou nombre absolu sans N ni base ni groupe témoin)
-        m_pct = re.search(r"\b(\d+(?:[.,]\d+)?\s*%)", clean)
+        # Angle mort 1 : Dénominateur / échelle / ligne de base manquante (% OU saut absolu en points sans base/N/témoin)
+        m_pct = re.search(r"\b(\d+(?:[.,]\d+)?\s*(?:%|points?))", clean, re.I)
         if m_pct and not re.search(r"\b(?:n\s*=|sur\s+\d+|base\s+de|t[eé]moin|contr[oô]le|par\s+heure|par\s+\d+|effectif)\b", low_all):
             angles.append(AngleMort(
                 code="DENOMINATEUR_MANQUANT",
                 extrait=m_pct.group(1),
-                explication=f"Pourcentage relatif ({m_pct.group(1)}) sans taille d'échantillon N, sans base de départ, sans dénominateur d'exposition (ex. heures d'activité) ni groupe témoin.",
+                explication=f"Variation chiffrée ({m_pct.group(1)}) sans taille d'échantillon N, sans échelle/base de départ (sur 20 ? sur 100 ?), ni groupe témoin comparable.",
+            ))
+
+        # Angle mort 1B : Biais de survie / sélection (exclut les décrocheurs, non-répondants ou sites pilotes volontaires)
+        surv_hits = list(dict.fromkeys(m.group(1).strip() for m in _BIAIS_SURVIE_SELECTION_PAT.finditer(clean)))
+        if surv_hits:
+            ext_s = " ; ".join(surv_hits[:2])
+            angles.append(AngleMort(
+                code="BIAIS_SURVIE_SELECTION",
+                extrait=ext_s,
+                explication=f"Biais de survie / sélection (« {ext_s} ») : mesurer une moyenne uniquement sur ceux qui ont terminé/resté ou sur des sites pilotes volontaires exclut les abandons et gonfle artificiellement le résultat.",
+            ))
+
+        # Angle mort 1C : Source juge et partie / auto-déclaration biaisée (polyphonie)
+        m_jp = _SOURCE_JUGE_PARTIE_PAT.search(clean)
+        if m_jp:
+            angles.append(AngleMort(
+                code="SOURCE_JUGE_ET_PARTIE",
+                extrait=m_jp.group(1)[:110],
+                explication=f"Source juge et partie / auto-évaluation (« {m_jp.group(1)[:85]} ») : l'acteur qui applique la mesure évalue lui-même son acceptation, sans enquête anonyme indépendante.",
+            ))
+
+        # Angle mort 1D : Glissement de variable / mécanisme (juxtaposition par "par ailleurs / de plus" de 2 variables causales distinctes)
+        m_v1 = re.search(r"\b(sommeil|dorment|dormir|sante\s+mentale|anxiete|stress)\b", low_all)
+        m_v2 = re.search(r"\b(mathematiques|notes?|moyenne|classe|echec\s+scolaire|productivite|ventes?)\b", low_all)
+        if m_v1 and m_v2 and re.search(r"\b(?:par\s+ailleurs|de\s+plus|en\s+outre|moreover|furthermore)\b", low_all):
+            angles.append(AngleMort(
+                code="GLISSEMENT_VARIABLE_MECANISME",
+                extrait=f"variable « {m_v2.group(1)} » juxtaposée à « {m_v1.group(1)} »",
+                explication=f"Glissement de mécanisme : juxtapose deux phénomènes distincts (« {m_v2.group(1)} » et « {m_v1.group(1)} ») dans la même conclusion sans prouver que la mesure agit sur la seconde variable.",
             ))
 
         # Angle mort 2 : Variable figée ("indispensables", "inévitable", "seul choix")
@@ -290,12 +384,17 @@ class CortexAuditMethodologique:
         # 4. GÉNÉRATEUR AUTOMATIQUE DE CONTRE-EXEMPLE MINIMAL (POPPER)
         # --------------------------------------------------------------
         contre_ex: List[str] = []
+        if any(a.code == "BIAIS_SURVIE_SELECTION" for a in angles):
+            contre_ex.append(
+                "Contre-exemple minimal OBS (biais de survie) : réintégrer dans la moyenne les individus exclus/abandons — si la moyenne n'augmente plus (ou baisse), l'effet annoncé était un artefact de sélection."
+            )
         if any(s.code == "POST_HOC_CORRELATION_CAUSALITE" for s in sauts) or any(a.code == "DENOMINATEUR_MANQUANT" for a in angles):
             contre_ex.append(
-                "Contre-exemple minimal OBS #1 (témoin) : observer une hausse identique (ex. +40 %) sur la même période dans un secteur témoin SANS déploiement du facteur incriminé."
+                "Contre-exemple minimal OBS (témoin / dénominateur) : observer une variation identique dans un groupe témoin SANS la mesure, ou constater une baisse du taux rapporté au dénominateur complet (N / exposition)."
             )
+        if any(s.code == "GLISSEMENT_PERIMETRE_OBS_VERS_GENERAL" for s in sauts):
             contre_ex.append(
-                "Contre-exemple minimal OBS #2 (dénominateur) : observer que le volume d'activité (heures/trafic N) a doublé, faisant en réalité baisser le taux d'accidents par unité d'exposition."
+                "Contre-exemple minimal OBS (périmètre) : un essai contrôlé sur la population cible visée (ex. cégep/université) montrant un effet nul ou négatif casse l'extrapolation."
             )
         if not contre_ex:
             for fr in comp.frames:
@@ -310,6 +409,7 @@ class CortexAuditMethodologique:
         return AuditMethodologique(
             texte=clean,
             strates_par_phrase=strates_list,
+            sources_citees=sources_citees,
             negations_partielles=comp.negations_partielles,
             sauts_illegaux=sauts,
             angles_morts=angles,
@@ -405,6 +505,10 @@ class CortexAuditMethodologique:
         for sp in aud.strates_par_phrase:
             nt = f" — *{sp['note']}*" if sp["note"] else ""
             lines.append(f"  • `{sp['idx']}` [`{sp['strate']}`]{nt} : {sp['phrase']}")
+        if aud.sources_citees:
+            lines.append(f"**1B. Sources citées / polyphonie ({len(aud.sources_citees)})** :")
+            for sc in aud.sources_citees:
+                lines.append(f"  • `{sc['source']}` [`{sc['statut']}`] → « {sc['enonce']} »")
         if aud.sauts_illegaux:
             lines.append(f"**2. Sauts illégaux détectés ({len(aud.sauts_illegaux)})** :")
             for s in aud.sauts_illegaux:

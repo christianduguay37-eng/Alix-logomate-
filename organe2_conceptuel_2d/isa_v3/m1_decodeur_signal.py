@@ -339,13 +339,20 @@ class DecodeurSignalBrut:
                     if ph is not None and ph[1] >= 0.65:
                         return f"{repl}{ph[0]}", round(ph[1] * 0.95, 2)
 
-        # 2. Programmation dynamique Viterbi sur 2 segments (préfixe valide/phonétique + suffixe valide/phonétique)
+        # 2. Programmation dynamique Viterbi sur 2 segments (UNIQUEMENT sur chaînes collées crédibles !)
+        # Garde morphologique anti-charcutage : ne JAMAIS découper un mot français bien formé comme "devient" ou "ailleurs"
+        if len(tok_ascii) <= 8 and re.search(r"(?:ient|eurs|euse|ment|tion|sion|ique|able|ible|aire|oire|ance|ence|age|isme|iste|ant|ent|ons|ais|ait|er|ir|re)$", tok_ascii):
+            return None
         best_split: Optional[Tuple[str, float]] = None
         best_score = 999.0
         n = len(tok_ascii)
+        _TINY_FUNC = {"de", "du", "le", "la", "un", "ai", "en", "et", "ou", "au", "ce", "se", "ne", "me", "te", "sa", "ma", "ta", "il", "on", "si"}
         for cut in range(2, n - 2):
             left = tok_ascii[:cut]
             right = tok_ascii[cut:]
+            # Interdire le charcutage en "petit mot-outil + mot court" sur un mot de <= 8 lettres (ex. "devient" -> "de vont", "ailleurs" -> "ai leurs")
+            if n <= 8 and left in _TINY_FUNC:
+                continue
             l_word, l_cost = None, 99.0
             if self.est_dans_lexique(left):
                 l_word, l_cost = self.lexique.get(left, left), 0.1
