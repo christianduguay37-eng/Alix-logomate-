@@ -104,7 +104,8 @@ def main() -> int:
     mem = _HERE / "memoire"
     sub = SubstratConceptuelMmap(mem, dim=256, slots_per_shard=4096, lru_cap=2048)
     with tempfile.TemporaryDirectory() as td2:
-        pipe = AlixLogomatePipeline(sub)
+        from identite_alix import NoyauIdentiteAlix
+        pipe = AlixLogomatePipeline(sub, identite=NoyauIdentiteAlix(store_dir=pathlib.Path(td2) / "id_live"))
         pipe.moteur_double_stric.evaluateur.close()
         pipe.moteur_double_stric.evaluateur = EvaluateurReponses0Token(db_path=pathlib.Path(td2) / "eval_live.sqlite")
         try:

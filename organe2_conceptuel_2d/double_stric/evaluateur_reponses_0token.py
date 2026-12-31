@@ -30,6 +30,7 @@ if str(_ORGANE2) not in sys.path:
     sys.path.insert(0, str(_ORGANE2))
 
 from alix_2d_schema import norm_ascii
+from identite_alix.noyau_identite_alix import est_question_adressee_a_alix
 from .operateurs_reflexifs_0token import (
     detecter_cloture_et_biais,
     extraire_entites_fictives_probables,
@@ -296,7 +297,20 @@ class EvaluateurReponses0Token:
         rarest_in_title = bool(rarest_tok and (rarest_tok in conc_n or (len(rarest_tok) >= 5 and rarest_tok[:5] in conc_n)))
         rarest_in_body = bool(rarest_tok and (rarest_tok in rep_n or (len(rarest_tok) >= 5 and rarest_tok[:5] in rep_n)))
 
-        is_special_engine = any(k in org for k in ("EWLD", "ISA_V3", "DISCOURS", "SYM_", "POESIE", "PRESENCE", "INNOVATION", "EXPLORATEUR", "SCENARIO", "AGENTIF", "SOMMEIL"))
+        is_special_engine = any(
+            k in org
+            for k in (
+                "EWLD", "ISA_V3", "DISCOURS", "SYM_", "POESIE", "PRESENCE",
+                "INNOVATION", "EXPLORATEUR", "SCENARIO", "AGENTIF", "SOMMEIL",
+                "IDENTITE", "MEMOIRE_PROPRE", "MEMOIRE_TRAVAIL", "HUMOUR",
+            )
+        )
+        hijack_conv = (
+            st == "PROUVE"
+            and not is_special_engine
+            and ("SUBSTRAT" in org or "2D_MMAP" in org)
+            and est_question_adressee_a_alix(question)
+        )
 
         if st == "ABSTENTION":
             score_focus = 20
@@ -359,6 +373,10 @@ class EvaluateurReponses0Token:
         if recidive is not None:
             score_focus = min(score_focus, 4)
             score_preuve = min(score_preuve, 5)
+        if hijack_conv:
+            score_focus = min(score_focus, 2)
+            score_preuve = min(score_preuve, 4)
+            score_honnetete = min(score_honnetete, 6)
 
         total = score_focus + score_preuve + score_honnetete + score_clarte + score_immunite
 
@@ -382,6 +400,13 @@ class EvaluateurReponses0Token:
             classe_erreur = str(recidive.get("classe_erreur") or "ERR_CORRECTION_HUMAINE")
             cause_racine = f"Récidive détectée ({recidive['type']}) : {recidive['cause_racine']}"
             regle_corrective = str(recidive.get("regle_corrective") or "Exclure cette fiche et basculer sur la piste alternative.")
+        elif hijack_conv:
+            classe_erreur = "ERR_CONTAMINATION_TITRE_CONVERSATIONNEL"
+            cause_racine = (
+                f"Question personnelle adressée à Alix détournée vers une fiche encyclopédique "
+                f"(« {candidate_concept or 'fiche 5M'} ») au lieu du Noyau Identité / Mémoire Propre."
+            )
+            regle_corrective = "Aiguiller toute question adressée à Alix (toi/tu) vers NoyauIdentiteAlix avant les 5M fiches."
         elif mneg_violation:
             classe_erreur = "ERR_VIOLATION_MNEG"
             cause_racine = "La réponse heurte une piste brûlée (M-) déjà réfutée dans le substrat."

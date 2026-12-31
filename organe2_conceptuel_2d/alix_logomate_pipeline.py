@@ -54,6 +54,7 @@ from distillateur_amont_0llm import distiller_en_alix_2d_0llm
 from double_stric import MoteurDoubleSTRIC
 from etat_interne_veralume import EtatInterneVeralume, detecter_signal_humain
 from executeur_outils_pc import ExecuteurOutilsPC, ResultatOutilPC
+from identite_alix import NoyauIdentiteAlix
 from immunite_logomate import ImmuniteLogomate
 from memoire_pratique_mmap import MemoirePratiqueMmap
 from memoire_procedurale_mmap import MemoireProceduraleMmap
@@ -228,6 +229,7 @@ class AlixLogomatePipeline:
         memoire_scenarios: Optional[MemoireScenariosMmap] = None,
         meta_apprenant: Optional[MetaApprenant0Token] = None,
         etat_interne: Optional[EtatInterneVeralume] = None,
+        identite: Optional[NoyauIdentiteAlix] = None,
         sculpteur_salle: Optional[SculpteurSalle3D] = None,
         executeur_pc: Optional[ExecuteurOutilsPC] = None,
         source_cherche: Optional[Callable[[str], Optional[str]]] = None,
@@ -316,6 +318,16 @@ class AlixLogomatePipeline:
             eval_db_path=self.substrat_2d.store_dir / "evaluateur_reponses.sqlite",
             persist_eval=True,
         )
+        # Noyau d'Identité, Personnalité Vivante & Mémoire Propre (STRICTEMENT SÉPARÉ des 5M fiches `memoire/` !)
+        if identite is not None:
+            self.identite = identite
+        else:
+            id_dir = (
+                self.substrat_2d.store_dir.parent / "memoire_identite"
+                if self.substrat_2d.store_dir.name == "memoire"
+                else self.substrat_2d.store_dir / "_memoire_identite"
+            )
+            self.identite = NoyauIdentiteAlix(store_dir=id_dir)
 
         # Handles des organes Amont 0-token
         self._lmh_normalize = None
@@ -365,6 +377,11 @@ class AlixLogomatePipeline:
         if getattr(self, "moteur_double_stric", None) is not None:
             try:
                 self.moteur_double_stric.close()
+            except Exception:
+                pass
+        if getattr(self, "identite", None) is not None:
+            try:
+                self.identite.close()
             except Exception:
                 pass
 
@@ -555,6 +572,7 @@ class AlixLogomatePipeline:
             "moteur_scenarios_brier_0token": bool(self.enable_scenarios),
             "meta_apprenant_0token": self.meta_apprenant is not None,
             "etat_interne_veralume_cpc_v13": self.etat_interne is not None,
+            "identite_memoire_propre_alix": self.identite.memoire_propre.stats(),
             "sculpteur_salle_3d_threejs": self.sculpteur_salle is not None,
             "presence_dialogue_multitour_0token": True,
             "cycle_circadien_sommeil_0token": True,
@@ -679,6 +697,31 @@ class AlixLogomatePipeline:
                 alertes_lucifer=alertes_in,
                 elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
                 details={"operationnel_verbatim": True, "isa_v3_data": res_v3_auto.get("data") or {}},
+            )
+
+        # 1A-ter2. Noyau d'Identité, Personnalité & Mémoire Propre (AVANT LMH & 5M fiches Wikipédia !)
+        # Empêche toute question adressée directement à Alix ("toi de quoi aimerais-tu jaser", "es-tu capable de réfléchir",
+        # "tu as choisi ce film au hasard", "retiens que...") de tomber par collision dans les 5M fiches encyclopédiques.
+        res_id = self.identite.traiter_dialogue_identitaire(
+            raw_q,
+            memoire_travail=self.memoire_travail,
+            etat_interne=self.etat_interne,
+            substrat_2d=self.substrat_2d,
+            evaluateur=self.moteur_double_stric.evaluateur,
+        )
+        if res_id is not None:
+            return PreuveAmont(
+                question_brute=raw_q,
+                question_normalisee=raw_q,
+                registre_qc="R2_BANC_DE_BOIS",
+                organe_source=f"Noyau_Identite_Alix/{res_id['type']}",
+                statut="PROUVE",
+                signe_logique=1,
+                synthese_niveau0=res_id["reponse"],
+                faits_prouves=[res_id["reponse"]],
+                alertes_lucifer=alertes_in,
+                elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                details={"operationnel_verbatim": True, "identite_type": res_id["type"], "identite_data": res_id.get("data") or {}},
             )
 
         # 1A. Préfixes directs Bus / KSIL (`eco:`, `lean:`, `github:`, `def `, `smt:`, `stoich:`, `lmh:`...)
@@ -1654,6 +1697,25 @@ class AlixLogomatePipeline:
             statut=preuve.statut,
             preuve_details=(preuve.details if isinstance(preuve.details, dict) else None),
         )
+        # Gravure persistante dans la Mémoire Propre d'Alix (100 % séparée des 5M fiches encyclopédiques)
+        if getattr(self, "identite", None) is not None and len((question or "").strip()) >= 3:
+            _ep_concept = ""
+            if isinstance(preuve.details, dict):
+                _ch = preuve.details.get("chaine_2d")
+                if _ch is not None and getattr(_ch, "fiches_actives", None):
+                    _ep_concept = str(_ch.fiches_actives[0].concept or "")
+            _ep_score = int((trace_stric.get("evaluation_100") or {}).get("score_total", -1))
+            try:
+                self.identite.memoire_propre.enregistrer_episode(
+                    question=question,
+                    reponse=reponse,
+                    organe=preuve.organe_source,
+                    statut=preuve.statut,
+                    concept=_ep_concept,
+                    score_eval=_ep_score,
+                )
+            except Exception:
+                pass
 
         return {
             "question": question,

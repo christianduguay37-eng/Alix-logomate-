@@ -17,6 +17,9 @@
         <span class="subtitle" id="status-summary">Chargement…</span>
       </div>
       <div class="actions">
+        <button id="btn-identite" class="btn-ghost" title="Voir l'identité, l'état interne et la mémoire propre d'Alix">
+          Identité &amp; Mémoire
+        </button>
         <button id="btn-toggle-debug" class="btn-ghost" title="Afficher ou cacher les détails Double STRIC">
           Détails : <span id="debug-state">off</span>
         </button>
@@ -36,10 +39,10 @@
         </p>
         <!-- ZONE EXTENSION : ajoute tes raccourcis favoris ici -->
         <div class="quick-prompts">
-          <button class="chip" data-prompt="Quels skills utilises-tu ?">Mes skills actifs</button>
-          <button class="chip" data-prompt="Bilan de ton évaluateur">Bilan évaluateur</button>
+          <button class="chip" data-prompt="Toi, de quoi aimerais-tu jaser ?">De quoi jaser ?</button>
+          <button class="chip" data-prompt="Es-tu capable de réfléchir ?">Es-tu capable de réfléchir ?</button>
+          <button class="chip" data-prompt="Montre-moi ta mémoire propre">Sa mémoire propre</button>
           <button class="chip" data-prompt="Quel est le lien entre entropie et information ?">Lien entropie ↔ information</button>
-          <button class="chip" data-prompt="Mon char ne démarre pas mais les phares fonctionnent, quelle est la cause ?">Diagnostic causal</button>
         </div>
       </div>
     </main>
@@ -60,6 +63,52 @@
       </div>
     </footer>
   </div>
+
+  <!-- TIROIR IDENTITÉ & MÉMOIRE PROPRE (100 % séparé des 5M fiches encyclopédiques) -->
+  <aside id="identity-drawer" class="drawer" aria-hidden="true">
+    <div class="drawer-head">
+      <div>
+        <h2>Identité &amp; Mémoire propre</h2>
+        <span class="drawer-sub">Séparée des 5M fiches · 100 % transparente</span>
+      </div>
+      <button id="btn-close-drawer" class="btn-ghost" title="Fermer">✕</button>
+    </div>
+    <div class="drawer-body">
+      <section class="drawer-sec">
+        <h3>Qui est Alix &amp; État interne</h3>
+        <div id="id-etat-pills" class="id-pills"></div>
+        <label class="id-label" for="id-style-input">Personnalité / ton de voix :</label>
+        <textarea id="id-style-input" class="id-textarea" rows="3"></textarea>
+        <button id="btn-save-style" class="btn-small">Enregistrer la personnalité</button>
+        <span id="id-style-saved" class="id-saved"></span>
+      </section>
+
+      <section class="drawer-sec">
+        <h3>Repères &amp; Projets confiés</h3>
+        <form id="repere-form" class="repere-form">
+          <select id="repere-cat">
+            <option value="PROJET">Projet</option>
+            <option value="PREFERENCE">Préférence</option>
+            <option value="REPERE" selected>Repère</option>
+            <option value="REGLE">Règle</option>
+          </select>
+          <input id="repere-input" type="text" placeholder="Ex. On passe bientôt à la forme agentique…" />
+          <button type="submit" class="btn-small">Retenir</button>
+        </form>
+        <ul id="id-reperes-list" class="id-list"></ul>
+      </section>
+
+      <section class="drawer-sec">
+        <h3>Journal de soi d'Alix</h3>
+        <ul id="id-journal-list" class="id-list"></ul>
+      </section>
+
+      <section class="drawer-sec">
+        <h3>Derniers souvenirs épisodiques</h3>
+        <ul id="id-episodes-list" class="id-list"></ul>
+      </section>
+    </div>
+  </aside>
 
   <script src="app.js"></script>
 </body>

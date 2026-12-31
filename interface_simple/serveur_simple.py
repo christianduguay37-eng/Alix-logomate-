@@ -44,31 +44,40 @@ if str(_ORGANE2) not in sys.path:
     sys.path.insert(0, str(_ORGANE2))
 
 from alix_logomate_pipeline import AlixLogomatePipeline
+from etat_interne_veralume import EtatInterneVeralume
 from mmap_conceptuel_2d import SubstratConceptuelMmap
 
 DEFAULT_MEM_DIR = _ORGANE2 / "memoire"
+DEFAULT_ETAT_DIR = _ORGANE2 / "memoire_etat_interne"
 
 
 class AlixSimpleBackend:
-    """Pont léger et thread-safe vers Alix (5M fiches + Double STRIC + 85 Skills + Évaluateur)."""
+    """Pont léger et thread-safe vers Alix (5M fiches + Identité/Mémoire propre + État interne + Double STRIC)."""
 
     def __init__(self, mem_dir: pathlib.Path = DEFAULT_MEM_DIR) -> None:
         self.mem_dir = pathlib.Path(mem_dir)
         self._lock = threading.Lock()
         t0 = time.perf_counter()
         self.sub = SubstratConceptuelMmap(self.mem_dir, dim=256, slots_per_shard=4096, lru_cap=2048)
-        self.pipe = AlixLogomatePipeline(self.sub)
+        self.etat_interne = EtatInterneVeralume(DEFAULT_ETAT_DIR)
+        self.pipe = AlixLogomatePipeline(self.sub, etat_interne=self.etat_interne)
         self.boot_ms = round((time.perf_counter() - t0) * 1000.0, 1)
 
     def close(self) -> None:
         with self._lock:
             self.pipe.close()
+            try:
+                self.etat_interne._conn.close()
+            except Exception:
+                pass
             self.sub.close()
 
     def status(self) -> Dict[str, Any]:
         with self._lock:
             ev_st = self.pipe.moteur_double_stric.evaluateur.stats()
             sk_st = self.pipe.moteur_double_stric.registre_skills.stats()
+            mp_st = self.pipe.identite.memoire_propre.stats()
+            ei_st = self.etat_interne.resume_compact()
             return {
                 "ok": True,
                 "fiches_totales": int(self.sub.count_fiches()),
@@ -79,6 +88,10 @@ class AlixSimpleBackend:
                 "eval_total": int(ev_st.get("total_evaluations", 0)),
                 "lecons_erreurs": int(ev_st.get("total_lecons_erreurs", 0)),
                 "recidives_evitees": int(ev_st.get("recidives_evitees", 0)),
+                "memoire_propre_reperes": int(mp_st.get("reperes_actifs", 0)),
+                "memoire_propre_episodes": int(mp_st.get("episodes", 0)),
+                "niveau_cpc": str(ei_st.get("niveau_cpc", "CPC-Q2")),
+                "phase_respiratoire": str(ei_st.get("phase_respiratoire", "INSPIRATION")),
                 "boot_ms": self.boot_ms,
                 "tokens": 0,
             }
@@ -141,6 +154,29 @@ class AlixSimpleBackend:
             if hasattr(self.pipe.cortex_isa_v3, "effacer_texte_actif"):
                 self.pipe.cortex_isa_v3.effacer_texte_actif()
             return {"ok": True}
+
+    def identite_etat(self) -> Dict[str, Any]:
+        with self._lock:
+            data = self.pipe.identite.etat_complet(etat_interne=self.etat_interne)
+            return {"ok": True, **data}
+
+    def ajouter_repere(self, contenu: str, categorie: str = "REPERE") -> Dict[str, Any]:
+        txt = (contenu or "").strip()
+        if len(txt) < 3:
+            return {"ok": False, "erreur": "Écris au moins 3 caractères pour ce repère."}
+        with self._lock:
+            rep = self.pipe.identite.memoire_propre.retenir_repere(txt, categorie=categorie, source="INTERFACE")
+            return {"ok": True, "repere": rep}
+
+    def supprimer_repere(self, repere_id: str) -> Dict[str, Any]:
+        with self._lock:
+            ok = self.pipe.identite.memoire_propre.supprimer_repere((repere_id or "").strip())
+            return {"ok": ok}
+
+    def maj_profil(self, patch: Dict[str, Any]) -> Dict[str, Any]:
+        with self._lock:
+            prof = self.pipe.identite.mettre_a_jour_profil(patch)
+            return {"ok": True, "profil": prof}
 
 
 class AlixThreadSafeProxy:
@@ -214,6 +250,18 @@ class AlixThreadSafeProxy:
     def reset_contexte(self) -> Dict[str, Any]:
         return self._call(lambda b: b.reset_contexte())
 
+    def identite_etat(self) -> Dict[str, Any]:
+        return self._call(lambda b: b.identite_etat())
+
+    def ajouter_repere(self, contenu: str, categorie: str = "REPERE") -> Dict[str, Any]:
+        return self._call(lambda b: b.ajouter_repere(contenu, categorie))
+
+    def supprimer_repere(self, repere_id: str) -> Dict[str, Any]:
+        return self._call(lambda b: b.supprimer_repere(repere_id))
+
+    def maj_profil(self, patch: Dict[str, Any]) -> Dict[str, Any]:
+        return self._call(lambda b: b.maj_profil(patch))
+
     def close(self) -> None:
         if self._thread.is_alive():
             self._q.put(None)
@@ -254,6 +302,13 @@ def make_handler(backend: Any, static_dir: pathlib.Path):
                 except Exception as exc:
                     traceback.print_exc()
                     self._send_json({"ok": False, "erreur": f"Erreur statut : {exc}"}, code=500)
+                return
+            if path == "/api/identite":
+                try:
+                    self._send_json(backend.identite_etat())
+                except Exception as exc:
+                    traceback.print_exc()
+                    self._send_json({"ok": False, "erreur": f"Erreur identité : {exc}"}, code=500)
                 return
 
             if path == "/favicon.ico":
@@ -303,6 +358,20 @@ def make_handler(backend: Any, static_dir: pathlib.Path):
                     return
                 if path == "/api/reset":
                     self._send_json(backend.reset_contexte())
+                    return
+                if path == "/api/identite/repere":
+                    self._send_json(
+                        backend.ajouter_repere(
+                            contenu=str(body.get("contenu") or ""),
+                            categorie=str(body.get("categorie") or "REPERE"),
+                        )
+                    )
+                    return
+                if path == "/api/identite/supprimer_repere":
+                    self._send_json(backend.supprimer_repere(str(body.get("repere_id") or "")))
+                    return
+                if path == "/api/identite/profil":
+                    self._send_json(backend.maj_profil(body if isinstance(body, dict) else {}))
                     return
                 self.send_error(404, "Endpoint inconnu")
             except Exception as exc:

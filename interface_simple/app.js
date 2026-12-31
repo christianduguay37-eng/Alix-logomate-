@@ -13,6 +13,19 @@ const debugStateEl = document.getElementById("debug-state");
 const statusDot = document.getElementById("status-dot");
 const statusSummary = document.getElementById("status-summary");
 const footerStats = document.getElementById("footer-stats");
+const btnIdentite = document.getElementById("btn-identite");
+const identityDrawer = document.getElementById("identity-drawer");
+const btnCloseDrawer = document.getElementById("btn-close-drawer");
+const idEtatPills = document.getElementById("id-etat-pills");
+const idStyleInput = document.getElementById("id-style-input");
+const btnSaveStyle = document.getElementById("btn-save-style");
+const idStyleSaved = document.getElementById("id-style-saved");
+const repereForm = document.getElementById("repere-form");
+const repereCat = document.getElementById("repere-cat");
+const repereInput = document.getElementById("repere-input");
+const idReperesList = document.getElementById("id-reperes-list");
+const idJournalList = document.getElementById("id-journal-list");
+const idEpisodesList = document.getElementById("id-episodes-list");
 
 let showDetailsByDefault = false;
 let busy = false;
@@ -30,8 +43,8 @@ async function refreshStatus() {
     statusSummary.textContent =
       `${formatNumber(st.fiches_totales)} fiches · ${st.skills_actifs} skills · 0 token`;
     footerStats.textContent =
-      `C: autonome · ${formatNumber(st.fiches_or)} OR · Évaluateur : ${st.eval_score_moy}/100 ` +
-      `(${st.lecons_erreurs} leçon(s), ${st.recidives_evitees} récidive(s) évitée(s))`;
+      `C: autonome · ${st.niveau_cpc || "CPC"} · Mémoire propre : ${st.memoire_propre_reperes || 0} repère(s), ${st.memoire_propre_episodes || 0} échange(s) ` +
+      `· Évaluateur : ${st.eval_score_moy}/100`;
   } catch (_e) {
     statusDot.className = "dot offline";
     statusSummary.textContent = "Serveur local hors ligne";
@@ -275,6 +288,145 @@ btnReset.addEventListener("click", async () => {
 document.querySelectorAll(".chip").forEach((btn) => {
   btn.addEventListener("click", () => sendMessage(btn.dataset.prompt || ""));
 });
+
+async function refreshIdentite() {
+  if (!identityDrawer) return;
+  try {
+    const r = await fetch("/api/identite");
+    const d = await r.json();
+    if (!d.ok) return;
+
+    const ei = d.etat_interne || {};
+    const st = d.stats_memoire_propre || {};
+    idEtatPills.innerHTML = "";
+    [
+      ei.niveau_cpc || "CPC-Q2",
+      `Φ ${Number(ei.phi || 0).toFixed(2)}`,
+      `Curiosité ${Number(ei.curiosite_K || 0).toFixed(2)}`,
+      (ei.phase_respiratoire || "INSPIRATION").toLowerCase(),
+      `${st.reperes_actifs || 0} repère(s)`,
+      `${st.episodes || 0} échange(s)`,
+    ].forEach((txt) => {
+      const sp = document.createElement("span");
+      sp.className = "pill";
+      sp.textContent = txt;
+      idEtatPills.appendChild(sp);
+    });
+
+    if (d.profil && typeof d.profil.style_voix === "string") {
+      idStyleInput.value = d.profil.style_voix;
+    }
+
+    idReperesList.innerHTML = "";
+    const reps = d.reperes || [];
+    if (!reps.length) {
+      const li = document.createElement("li");
+      li.textContent = "Aucun repère personnel encore — ajoute-en un ci-dessus ou dis « Retiens que… » dans le chat.";
+      idReperesList.appendChild(li);
+    } else {
+      reps.forEach((rep) => {
+        const li = document.createElement("li");
+        const box = document.createElement("div");
+        box.textContent = `[${rep.categorie}] ${rep.contenu}`;
+        const meta = document.createElement("span");
+        meta.className = "id-meta";
+        meta.textContent = `${rep.date_lisible} · ${rep.source}`;
+        box.appendChild(meta);
+
+        const del = document.createElement("button");
+        del.className = "id-del";
+        del.title = "Effacer ce repère";
+        del.textContent = "×";
+        del.addEventListener("click", async () => {
+          await fetch("/api/identite/supprimer_repere", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ repere_id: rep.repere_id }),
+          });
+          refreshIdentite();
+          refreshStatus();
+        });
+        li.appendChild(box);
+        li.appendChild(del);
+        idReperesList.appendChild(li);
+      });
+    }
+
+    idJournalList.innerHTML = "";
+    (d.journal_de_soi || []).slice(0, 5).forEach((j) => {
+      const li = document.createElement("li");
+      const box = document.createElement("div");
+      box.textContent = `[${j.categorie}] ${j.contenu}`;
+      const meta = document.createElement("span");
+      meta.className = "id-meta";
+      meta.textContent = j.date_lisible;
+      box.appendChild(meta);
+      li.appendChild(box);
+      idJournalList.appendChild(li);
+    });
+
+    idEpisodesList.innerHTML = "";
+    (d.derniers_episodes || []).slice(0, 6).forEach((ep) => {
+      const li = document.createElement("li");
+      const box = document.createElement("div");
+      box.textContent = ep.question;
+      const meta = document.createElement("span");
+      meta.className = "id-meta";
+      meta.textContent = `${ep.date_lisible} · ${ep.organe}` + (ep.score_eval >= 0 ? ` · ${ep.score_eval}/100` : "");
+      box.appendChild(meta);
+      li.appendChild(box);
+      idEpisodesList.appendChild(li);
+    });
+  } catch (_e) {}
+}
+
+if (btnIdentite && identityDrawer) {
+  btnIdentite.addEventListener("click", () => {
+    const open = identityDrawer.classList.toggle("open");
+    identityDrawer.setAttribute("aria-hidden", open ? "false" : "true");
+    if (open) refreshIdentite();
+  });
+}
+if (btnCloseDrawer && identityDrawer) {
+  btnCloseDrawer.addEventListener("click", () => {
+    identityDrawer.classList.remove("open");
+    identityDrawer.setAttribute("aria-hidden", "true");
+  });
+}
+if (btnSaveStyle) {
+  btnSaveStyle.addEventListener("click", async () => {
+    const val = idStyleInput.value.trim();
+    if (!val) return;
+    const r = await fetch("/api/identite/profil", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ style_voix: val }),
+    });
+    const res = await r.json();
+    if (res.ok) {
+      idStyleSaved.textContent = "✓ Enregistré";
+      setTimeout(() => { idStyleSaved.textContent = ""; }, 2000);
+    }
+  });
+}
+if (repereForm) {
+  repereForm.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    const val = repereInput.value.trim();
+    if (val.length < 3) return;
+    const r = await fetch("/api/identite/repere", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ contenu: val, categorie: repereCat.value }),
+    });
+    const res = await r.json();
+    if (res.ok) {
+      repereInput.value = "";
+      refreshIdentite();
+      refreshStatus();
+    }
+  });
+}
 
 refreshStatus();
 chatInput.focus();
