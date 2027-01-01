@@ -161,6 +161,24 @@ def main() -> int:
                 r_nr["statut"] == "PROUVE" and "1/1" in r_nr["reponse"] and "zéro régression" in r_nr["reponse"],
                 r_nr["reponse"],
             )
+
+            # 7b. Contrôle Moissonneur-Entraîneur (verrou PID, signal .stop, commandes chat)
+            from entrainement_alix import EtatMoissonEntrainement
+            em = EtatMoissonEntrainement(tdp / "train_state")
+            ok_lk, _ = em.acquerir_verrou("TEST")
+            em.demander_arret()
+            stopped = em.arret_demande()
+            em.effacer_arret()
+            em.liberer_verrou()
+            r_mst = pipe.repondre("Où en est la moisson ?", auto_apprendre=False)
+            r_mstop = pipe.repondre("Arrête l'entraînement", auto_apprendre=False)
+            check(
+                "Moissonneur-Entraîneur fusionné : verrou PID + signal .stop + commandes chat statut/arrêt",
+                ok_lk and stopped and (not em.arret_demande())
+                and r_mst["organe_source"] == "GYM_ENTRAINEMENT/MOISSON_STATUT"
+                and r_mstop["organe_source"] == "GYM_ENTRAINEMENT/MOISSON_ARRET",
+                f"statut={r_mst['organe_source']} | arret={r_mstop['organe_source']}",
+            )
         finally:
             mpr.close()
             sub.close()

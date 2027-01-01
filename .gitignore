@@ -39,6 +39,10 @@ _restaurations/
 rapport_sommeil_logomate.json
 journal_sessions.jsonl
 memoire_preuves_certifiees.jsonl
+moisson_entraineur_etat.json
+moisson_entraineur.lock
+moisson_entraineur.stop
+curriculum_cursor.json
 
 # OS / IDE
 .DS_Store

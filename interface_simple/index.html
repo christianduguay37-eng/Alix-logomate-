@@ -17,6 +17,9 @@
         <span class="subtitle" id="status-summary">Chargement…</span>
       </div>
       <div class="actions">
+        <button id="btn-entrainer" class="btn-ghost" title="Déclencher et suivre la moisson et l'entraînement autonome d'Alix">
+          Entraîner <span id="train-badge-dot" class="mini-dot"></span>
+        </button>
         <button id="btn-identite" class="btn-ghost" title="Voir l'identité, l'état interne et la mémoire propre d'Alix">
           Identité &amp; Mémoire
         </button>
@@ -115,6 +118,47 @@
       <section class="drawer-sec">
         <h3>Derniers souvenirs épisodiques</h3>
         <ul id="id-episodes-list" class="id-list"></ul>
+      </section>
+    </div>
+  </aside>
+
+  <!-- TIROIR MOISSONNEUR-ENTRAÎNEUR AUTONOME (Déclenche et laisse tourner · 0 token) -->
+  <aside id="train-drawer" class="drawer" aria-hidden="true">
+    <div class="drawer-head">
+      <div>
+        <h2>Moisson &amp; Entraînement</h2>
+        <span class="drawer-sub">Autonome · 0 token · 0 GPU · Anti-oubli actif</span>
+      </div>
+      <button id="btn-close-train" class="btn-ghost" title="Fermer">✕</button>
+    </div>
+    <div class="drawer-body">
+      <section class="drawer-sec">
+        <h3>Pilotage (Déclenche et laisse tourner)</h3>
+        <div class="th117-row">
+          <span id="train-statut-pill" class="pill">REPOS</span>
+          <span id="train-antioubli-pill" class="pill good">Anti-oubli OK</span>
+        </div>
+        <label class="id-label" for="train-profil-select">Profil de moisson :</label>
+        <select id="train-profil-select" class="train-select">
+          <option value="equilibre">Équilibré FR + Sciences (recommandé)</option>
+          <option value="lacunes">Lacunes &amp; Savoirs ciblés (rapide)</option>
+          <option value="complet">Complet 11 sources mondiales (nuit)</option>
+        </select>
+        <div class="train-btn-row">
+          <button id="btn-train-start" class="btn-small">▶ Démarrer et laisser tourner</button>
+          <button id="btn-train-stop" class="btn-ghost" disabled>■ Arrêter proprement</button>
+        </div>
+        <p id="train-phase-txt" class="id-meta">En attente — tu peux continuer à discuter pendant qu'Alix apprend.</p>
+      </section>
+
+      <section class="drawer-sec">
+        <h3>Progression en direct</h3>
+        <div id="train-kpis" class="id-pills"></div>
+      </section>
+
+      <section class="drawer-sec">
+        <h3>Journal des vagues</h3>
+        <ul id="train-logs" class="id-list train-log-list"></ul>
       </section>
     </div>
   </aside>

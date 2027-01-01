@@ -44,6 +44,7 @@ if str(_ORGANE2) not in sys.path:
     sys.path.insert(0, str(_ORGANE2))
 
 from alix_logomate_pipeline import AlixLogomatePipeline
+from entrainement_alix import ControleurMoissonLive
 from etat_interne_veralume import EtatInterneVeralume
 from memoire_pratique_mmap import MemoirePratiqueMmap
 from memoire_procedurale_mmap import MemoireProceduraleMmap
@@ -243,6 +244,13 @@ class AlixThreadSafeProxy:
         ok, payload = self._ready.get()
         if not ok:
             raise payload
+        train_dir = (
+            self._mem_dir.parent / "memoire_entrainement"
+            if self._mem_dir.name == "memoire"
+            else self._mem_dir / "_memoire_entrainement"
+        )
+        self.moisson_live = ControleurMoissonLive(proxy_call=self._call, train_dir=train_dir)
+        self._call(lambda b: b.pipe.moteur_entrainement.attacher_controleur_moisson(self.moisson_live))
 
     def _loop(self) -> None:
         backend: Optional[AlixSimpleBackend] = None
@@ -315,7 +323,27 @@ class AlixThreadSafeProxy:
     def basculer_th117(self, actif: bool) -> Dict[str, Any]:
         return self._call(lambda b: b.basculer_th117(actif))
 
+    def entrainement_statut(self) -> Dict[str, Any]:
+        st = self.moisson_live.statut()
+        bilan = self._call(
+            lambda b: b.pipe.moteur_entrainement.bilan_stats(
+                memoire_procedurale=b.mem_proc, cortex_isa_v3=b.pipe.cortex_isa_v3
+            )
+        )
+        st["bilan_gym"] = bilan
+        return st
+
+    def entrainement_demarrer(self, profil: str = "equilibre", max_vagues: int = 0) -> Dict[str, Any]:
+        return self.moisson_live.demarrer(profil=profil, max_vagues=max_vagues)
+
+    def entrainement_arreter(self) -> Dict[str, Any]:
+        return self.moisson_live.arreter()
+
     def close(self) -> None:
+        try:
+            self.moisson_live.arreter()
+        except Exception:
+            pass
         if self._thread.is_alive():
             self._q.put(None)
             self._thread.join(timeout=5.0)
@@ -362,6 +390,13 @@ def make_handler(backend: Any, static_dir: pathlib.Path):
                 except Exception as exc:
                     traceback.print_exc()
                     self._send_json({"ok": False, "erreur": f"Erreur identité : {exc}"}, code=500)
+                return
+            if path == "/api/entrainement/status":
+                try:
+                    self._send_json(backend.entrainement_statut())
+                except Exception as exc:
+                    traceback.print_exc()
+                    self._send_json({"ok": False, "erreur": f"Erreur entraînement : {exc}"}, code=500)
                 return
 
             if path == "/favicon.ico":
@@ -436,6 +471,17 @@ def make_handler(backend: Any, static_dir: pathlib.Path):
                     return
                 if path == "/api/agent/th117":
                     self._send_json(backend.basculer_th117(bool(body.get("actif", True))))
+                    return
+                if path == "/api/entrainement/start":
+                    self._send_json(
+                        backend.entrainement_demarrer(
+                            profil=str(body.get("profil") or "equilibre"),
+                            max_vagues=int(body.get("max_vagues") or 0),
+                        )
+                    )
+                    return
+                if path == "/api/entrainement/stop":
+                    self._send_json(backend.entrainement_arreter())
                     return
                 self.send_error(404, "Endpoint inconnu")
             except Exception as exc:

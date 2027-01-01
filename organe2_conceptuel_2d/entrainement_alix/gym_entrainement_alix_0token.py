@@ -87,7 +87,12 @@ class MoteurEntrainementAlix0Token:
         self.tests_path = self.store_dir / "tests_non_regression.jsonl"
         self.journal_path = self.store_dir / "journal_sessions.jsonl"
         self._tests: Dict[str, TestNonRegression] = {}
+        self._controleur_moisson: Any = None
         self._charger_tests()
+
+    def attacher_controleur_moisson(self, controleur: Any) -> None:
+        """Branche le contrôleur coopératif live (depuis `serveur_simple.py`) pour piloter la moisson depuis le chat."""
+        self._controleur_moisson = controleur
 
     # ------------------------------------------------------------------
     # PERSISTANCE DES TESTS ANTI-OUBLI & JOURNAL D'ENTRAÎNEMENT
@@ -412,6 +417,83 @@ class MoteurEntrainementAlix0Token:
         ql = norm_ascii(raw)
         if len(ql) < 8:
             return None
+
+        # 0. Piloter le Moissonneur-Entraîneur Autonome en français naturel (démarrer / statut / arrêter)
+        if re.search(
+            r"\b(?:lance|demarre|active|commence)\s+(?:le\s+|la\s+|l')?(?:moissonneur|moisson|entrainement\s+autonome|entrainement\s+continu|entrainement)\b",
+            ql,
+        ):
+            prof = "complet" if any(k in ql for k in ("complet", "11 sources", "nuit", "tout")) else (
+                "lacunes" if "lacune" in ql else "equilibre"
+            )
+            if self._controleur_moisson is not None:
+                res_m = self._controleur_moisson.demarrer(profil=prof, max_vagues=0)
+                if res_m.get("ok"):
+                    msg = (
+                        f"C'est parti ! Le moissonneur-entraîneur autonome tourne en arrière-plan (profil : {prof}, 0 token, 0 GPU). "
+                        f"Tu peux continuer à discuter normalement ou ouvrir le panneau « Entraîner » pour suivre les vagues — "
+                        f"dis « arrête l'entraînement » quand tu veux l'arrêter proprement."
+                    )
+                else:
+                    msg = f"Impossible de démarrer : {res_m.get('erreur', 'une autre instance tourne déjà')}."
+                return {
+                    "mode": "GYM_ENTRAINEMENT/MOISSON_DEMARREE",
+                    "statut": "PROUVE" if res_m.get("ok") else "REFUTE",
+                    "synthese": msg,
+                    "faits": [f"Profil={prof}", f"Actif={res_m.get('ok')}"],
+                    "data": res_m,
+                }
+            return {
+                "mode": "GYM_ENTRAINEMENT/MOISSON_INFO",
+                "statut": "PROUVE",
+                "synthese": (
+                    "Pour laisser tourner le moissonneur-entraîneur en continu, clique sur « Entraîner » dans ton interface Alix, "
+                    "ou double-clique sur « Alix - Entraînement » sur ton Bureau."
+                ),
+                "faits": ["Mode autonome disponible via UI ou raccourci Bureau"],
+            }
+
+        if re.search(
+            r"\b(?:arrete|stoppe|stop|coupe|mets\s+en\s+pause)\s+(?:le\s+|la\s+|l')?(?:moissonneur|moisson|entrainement)\b",
+            ql,
+        ):
+            from .moissonneur_entraineur_autonome_0token import EtatMoissonEntrainement
+            if self._controleur_moisson is not None:
+                res_s = self._controleur_moisson.arreter()
+                msg = str(res_s.get("message") or "Arrêt propre demandé.")
+            else:
+                EtatMoissonEntrainement(self.store_dir).demander_arret()
+                msg = "Signal d'arrêt propre envoyé au moissonneur-entraîneur — il va sauvegarder son curseur et s'arrêter dès la fin de son étape."
+            return {
+                "mode": "GYM_ENTRAINEMENT/MOISSON_ARRET",
+                "statut": "PROUVE",
+                "synthese": msg,
+                "faits": ["Arrêt propre demandé"],
+            }
+
+        if re.search(
+            r"\b(?:ou\s+en\s+est\s+(?:la\s+moisson|le\s+moissonneur|l'entrainement)|statut\s+(?:de\s+la\s+moisson|du\s+moissonneur|de\s+l'entrainement))\b",
+            ql,
+        ):
+            from .moissonneur_entraineur_autonome_0token import EtatMoissonEntrainement
+            st_m = (
+                self._controleur_moisson.statut()
+                if self._controleur_moisson is not None
+                else EtatMoissonEntrainement(self.store_dir).lire_etat()
+            )
+            msg = (
+                f"Moissonneur-Entraîneur : {st_m.get('statut', 'REPOS')} — {st_m.get('phase', 'En attente')}.\n"
+                f"Vagues : {st_m.get('vague', 0)} | +{st_m.get('fiches_moissonnees', 0)} fiches récoltées | "
+                f"Lacunes résolues : {st_m.get('lacunes_resolues', 0)} | Ponts 2D : +{st_m.get('ponts_tisses', 0)} | "
+                f"Anti-oubli : {st_m.get('anti_oubli', 'non vérifié')}."
+            )
+            return {
+                "mode": "GYM_ENTRAINEMENT/MOISSON_STATUT",
+                "statut": "PROUVE",
+                "synthese": msg,
+                "faits": [f"Statut={st_m.get('statut')}", f"Vague={st_m.get('vague', 0)}"],
+                "data": st_m,
+            }
 
         # 1. Consulter le bilan d'entraînement et les capacités dynamiques apprises
         if re.search(

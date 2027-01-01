@@ -28,6 +28,20 @@ const idJournalList = document.getElementById("id-journal-list");
 const idEpisodesList = document.getElementById("id-episodes-list");
 const th117Badge = document.getElementById("th117-badge");
 const btnToggleTh117 = document.getElementById("btn-toggle-th117");
+const btnEntrainer = document.getElementById("btn-entrainer");
+const trainBadgeDot = document.getElementById("train-badge-dot");
+const trainDrawer = document.getElementById("train-drawer");
+const btnCloseTrain = document.getElementById("btn-close-train");
+const trainStatutPill = document.getElementById("train-statut-pill");
+const trainAntioubliPill = document.getElementById("train-antioubli-pill");
+const trainProfilSelect = document.getElementById("train-profil-select");
+const btnTrainStart = document.getElementById("btn-train-start");
+const btnTrainStop = document.getElementById("btn-train-stop");
+const trainPhaseTxt = document.getElementById("train-phase-txt");
+const trainKpis = document.getElementById("train-kpis");
+const trainLogs = document.getElementById("train-logs");
+
+let trainPollTimer = null;
 
 let showDetailsByDefault = false;
 let busy = false;
@@ -526,5 +540,113 @@ if (btnToggleTh117) {
   });
 }
 
+// --- Panneau Moissonneur-Entraîneur Autonome ---
+async function refreshTrainStatus() {
+  try {
+    const r = await fetch("/api/entrainement/status");
+    const d = await r.json();
+    if (!d.ok) return;
+    const actif = Boolean(d.actif || d.statut === "EN_COURS" || d.statut === "ARRET_DEMANDE");
+    if (trainBadgeDot) trainBadgeDot.className = "mini-dot" + (actif ? " active" : "");
+    if (trainStatutPill) {
+      trainStatutPill.textContent = d.statut || "REPOS";
+      trainStatutPill.className = "pill " + (actif ? "good" : (d.statut === "ALERTE_REGRESSION" ? "warn" : ""));
+    }
+    if (trainAntioubliPill) {
+      trainAntioubliPill.textContent = "Anti-oubli : " + (d.anti_oubli || "prêt");
+      trainAntioubliPill.className = "pill " + (d.anti_oubli_ok === false ? "warn" : "good");
+    }
+    if (trainPhaseTxt) trainPhaseTxt.textContent = d.phase || "En attente";
+    if (btnTrainStart) btnTrainStart.disabled = actif;
+    if (btnTrainStop) btnTrainStop.disabled = !actif;
+
+    if (trainKpis) {
+      const bg = d.bilan_gym || {};
+      trainKpis.innerHTML = "";
+      [
+        `Vague #${d.vague || 0}`,
+        `+${d.fiches_moissonnees || 0} fiches`,
+        `Lacunes : ${d.lacunes_resolues || 0}`,
+        `Ponts 2D : +${d.ponts_tisses || 0}`,
+        `Candidats OR : ${d.candidats_or || 0}`,
+        `Capacités dyn. : ${bg.capacites_dynamiques || 0}`,
+        `Playbooks OR : ${bg.playbooks_or || 0}`,
+      ].forEach((txt) => {
+        const sp = document.createElement("span");
+        sp.className = "pill";
+        sp.textContent = txt;
+        trainKpis.appendChild(sp);
+      });
+    }
+
+    if (trainLogs) {
+      trainLogs.innerHTML = "";
+      const logs = (d.logs || []).slice(-12).reverse();
+      if (logs.length === 0) {
+        const li = document.createElement("li");
+        li.textContent = "Aucune vague lancée pour l'instant.";
+        trainLogs.appendChild(li);
+      } else {
+        logs.forEach((ln) => {
+          const li = document.createElement("li");
+          li.textContent = ln;
+          trainLogs.appendChild(li);
+        });
+      }
+    }
+
+    if (actif && !trainPollTimer) {
+      trainPollTimer = setInterval(() => {
+        refreshTrainStatus();
+        refreshStatus();
+      }, 2500);
+    } else if (!actif && trainPollTimer) {
+      clearInterval(trainPollTimer);
+      trainPollTimer = null;
+    }
+  } catch (_e) {}
+}
+
+if (btnEntrainer && trainDrawer) {
+  btnEntrainer.addEventListener("click", () => {
+    if (identityDrawer) {
+      identityDrawer.classList.remove("open");
+      identityDrawer.setAttribute("aria-hidden", "true");
+    }
+    const open = trainDrawer.classList.toggle("open");
+    trainDrawer.setAttribute("aria-hidden", open ? "false" : "true");
+    if (open) refreshTrainStatus();
+  });
+}
+if (btnCloseTrain && trainDrawer) {
+  btnCloseTrain.addEventListener("click", () => {
+    trainDrawer.classList.remove("open");
+    trainDrawer.setAttribute("aria-hidden", "true");
+  });
+}
+if (btnTrainStart) {
+  btnTrainStart.addEventListener("click", async () => {
+    btnTrainStart.disabled = true;
+    try {
+      await fetch("/api/entrainement/start", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ profil: trainProfilSelect ? trainProfilSelect.value : "equilibre", max_vagues: 0 }),
+      });
+      await refreshTrainStatus();
+    } catch (_e) {}
+  });
+}
+if (btnTrainStop) {
+  btnTrainStop.addEventListener("click", async () => {
+    btnTrainStop.disabled = true;
+    try {
+      await fetch("/api/entrainement/stop", { method: "POST" });
+      await refreshTrainStatus();
+    } catch (_e) {}
+  });
+}
+
 refreshStatus();
+refreshTrainStatus();
 chatInput.focus();
