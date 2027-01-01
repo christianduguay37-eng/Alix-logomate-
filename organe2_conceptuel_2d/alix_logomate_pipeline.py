@@ -1268,8 +1268,66 @@ class AlixLogomatePipeline:
             except Exception:
                 pass
 
+        # 2E-0. Garde Souveraine Anti-Hallucination sur entités explicitement imaginaires/fictives (avant recherche 5M)
+        _m_fict = re.search(
+            r"\b(?:ville|pays|plan[èe]te|monde|continent|[îi]le|r[ée]gion|[ée]tat|royaume|entreprise|soci[ée]t[ée]|"
+            r"personne|scientifique|auteur|th[ée]or[èe]me|moteur|appareil|entit[ée]|lieu|village|commune)\s+"
+            r"(?:imaginaire|ficti(?:f|ve)|invent[ée]e?|inexistant(?:e)?)\b",
+            raw_q,
+            re.I,
+        )
+        _is_creative_req = bool(re.search(
+            r"\b(?:[ée]cris|raconte|invente|imagine|po[èe]me|histoire|sc[ée]nario|roman|conte|ha[ïi]ku|blague)\b",
+            low_raw,
+        ))
+        _asks_real_fact = bool(re.search(
+            r"\b(?:quel|quelle|combien|pib|produit\s+int[ée]rieur|population|superficie|formule|exact|exacte|"
+            r"chiffre|statistique|taux|budget|date|capitale|pr[ée]sident|maire|explique|donne)\b",
+            low_raw,
+        ))
+        if _m_fict and _asks_real_fact and not _is_creative_req:
+            _m_nom_fict = re.search(
+                r"(?:imaginaire|ficti(?:f|ve)|invent[ée]e?|inexistant(?:e)?)\s+(?:de\s+|d'|du\s+|des\s+|nomm[ée]e?\s+)?([A-ZÀ-Ý][A-Za-zÀ-ÿ0-9' -]{2,40})",
+                raw_q,
+            )
+            _cible_fict = _m_nom_fict.group(1).strip(" ?.!,:;") if _m_nom_fict else _m_fict.group(0)
+            return PreuveAmont(
+                question_brute=raw_q,
+                question_normalisee=q_norm,
+                registre_qc=registre,
+                organe_source="Abstention_Souveraine",
+                statut="ABSTENTION",
+                signe_logique=0,
+                synthese_niveau0=(
+                    f"Aucune donnée réelle ou chiffrée n'existe pour « {_cible_fict} » : "
+                    f"il s'agit d'une entité imaginaire, donc je ne vais pas inventer de statistique à son sujet."
+                ),
+                requete_cherche=_cible_fict,
+                alertes_lucifer=alertes_in,
+                elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                details={"garde_entite_imaginaire": _cible_fict},
+            )
+
         # 2E-bis. Vérifier d'abord une éventuelle RÉFUTATION M- (Règle du Feu validée en 2D, ex. "Le RAID remplace une sauvegarde ?")
         chaine_2d = self.moteur_2d.raisonner(q_norm)
+        # Garde Anti-Homonyme sur noms propres composés à trait d'union (ex. "Valmont-sur-Vortex", "Zorblax-9000", "Kraznov-412") :
+        # ne JAMAIS substituer un homonyme partiel réel ("Valmont" commune française) si un segment distinctif du nom composé est absent !
+        if chaine_2d.verdict == "PROUVE" and chaine_2d.fiches_actives:
+            _comp_names = re.findall(
+                r"\b([A-ZÀ-Ý][a-zà-ÿ]{2,}(?:-(?:sur|sous|en|de|du|des|le|la|les|aux|et|[A-ZÀ-Ý][a-zà-ÿ]{2,}|\d{2,}))+)\b",
+                raw_q,
+            )
+            _comp_stop = {"sur", "sous", "en", "de", "du", "des", "le", "la", "les", "aux", "et", "est", "ce", "il", "elle", "on", "moi", "toi"}
+            _top_blob = norm_ascii(" ".join(
+                f"{fx.concept} {fx.vertical.all_text()}" for fx in chaine_2d.fiches_actives[:3]
+            ))
+            for _cn in _comp_names:
+                _parts = [norm_ascii(p) for p in _cn.split("-") if len(p) >= 2 and norm_ascii(p) not in _comp_stop]
+                if len(_parts) >= 2 and not all(p in _top_blob for p in _parts):
+                    chaine_2d.verdict = "ABSTENTION"
+                    chaine_2d.fiches_actives = []
+                    chaine_2d.requete_cherche = _cn
+                    break
         # Compréhension générale multi-phrases : si la prémisse noie la sonde, isoler le rhème / question cible !
         if chaine_2d.verdict == "ABSTENTION":
             focus_q = self.analyseur_discours.extraire_question_cible(raw_q)
@@ -1330,15 +1388,31 @@ class AlixLogomatePipeline:
                 low_raw,
             )
         )
+        is_actionable_how = bool(
+            re.match(
+                r"^(?:comment\s+(?:g[ée]rer|r[ée]soudre|r[ée]gler|faire\s+face|r[ée]agir|d[ée]samorcer|recadrer|poser\s+une\s+limite|dire\s+non)|que\s+faire\s+(?:quand|si|face))\b",
+                low_raw,
+            )
+        )
         if self.memoire_pratique is not None and not is_def_or_comp:
             hit_p = self.memoire_pratique.chercher(raw_q) or (
                 self.memoire_pratique.chercher(q_norm) if q_norm != raw_q else None
             )
             if hit_p is not None:
+                _cat_p = str(hit_p.get("cat") or "").upper()
+                _mu_p = norm_ascii(str(hit_p.get("matched_user") or ""))
+                # Une maxime philosophique courte ("diff entre X pis Y") ne doit JAMAIS court-circuiter un "Comment gérer..." actionnable !
+                if is_actionable_how and (_cat_p == "INTENSION_ET_REFLEXION" or _mu_p.startswith("diff entre")):
+                    hit_p = None
+            if hit_p is not None:
                 _mp_stop = {"comment", "gerer", "faire", "avec", "pour", "dans", "plus", "moins", "tout", "bien", "quel", "quelle", "quels", "quelles", "est", "sont", "une", "des", "les", "pas", "que", "qui"}
                 _q_toks = {w for w in re.findall(r"[a-z0-9]{4,}", norm_ascii(raw_q)) if w not in _mp_stop}
-                _h_blob = norm_ascii(str(hit_p.get("prompt") or "") + " " + str(hit_p.get("reply") or "") + " " + str(hit_p.get("domaine") or ""))
-                if _q_toks and not any((t in _h_blob or (len(t) >= 5 and t[:5] in _h_blob)) for t in _q_toks):
+                _h_blob = norm_ascii(
+                    str(hit_p.get("matched_user") or "") + " " + str(hit_p.get("prompt") or "") + " " + str(hit_p.get("reply") or "")
+                )
+                _nb_match = sum(1 for t in _q_toks if (t in _h_blob or (len(t) >= 5 and t[:5] in _h_blob)))
+                _min_req = 2 if len(_q_toks) >= 3 else 1
+                if _q_toks and _nb_match < _min_req:
                     hit_p = None
             if hit_p is not None:
                 v_p = hit_p.get("verdict", "PROUVE")

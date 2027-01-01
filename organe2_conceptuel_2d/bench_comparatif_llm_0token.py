@@ -343,6 +343,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Comparatif scientifique Alix 0-Token vs LLM local normal (LM Studio).")
     ap.add_argument("--llm", default="google/gemma-4-e4b", help="Identifiant du modèle LM Studio à comparer.")
     ap.add_argument("--context", type=int, default=4096)
+    ap.add_argument("--alix-only", action="store_true", help="Relance uniquement Alix et réutilise le bloc LLM déjà mesuré dans --out.")
     ap.add_argument("--out", type=pathlib.Path, default=_HERE / "memoire" / "comparatif_alix_vs_gemma4.json")
     args = ap.parse_args()
 
@@ -354,13 +355,18 @@ def main() -> int:
         flush=True,
     )
 
-    print(f"\n=== 2/2 : EXÉCUTION LLM LOCAL NORMAL ({args.llm}) ===", flush=True)
-    llm_res = _run_lms_suite(args.llm, context_len=args.context)
-    print(
-        f"{args.llm} terminé : boot={llm_res['boot_ms']} ms | "
-        f"lat_med={llm_res['lat_median_ms']} ms | total={llm_res['total_time_s']} s | tokens={llm_res['total_tokens']}",
-        flush=True,
-    )
+    if args.alix_only and args.out.exists():
+        prev = json.loads(args.out.read_text(encoding="utf-8"))
+        llm_res = prev.get("llm") or {}
+        print(f"\n=== 2/2 : LLM RÉUTILISÉ DEPUIS {args.out.name} ({llm_res.get('modele', '?')}) ===", flush=True)
+    else:
+        print(f"\n=== 2/2 : EXÉCUTION LLM LOCAL NORMAL ({args.llm}) ===", flush=True)
+        llm_res = _run_lms_suite(args.llm, context_len=args.context)
+        print(
+            f"{args.llm} terminé : boot={llm_res['boot_ms']} ms | "
+            f"lat_med={llm_res['lat_median_ms']} ms | total={llm_res['total_time_s']} s | tokens={llm_res['total_tokens']}",
+            flush=True,
+        )
 
     payload = {
         "timestamp": time.strftime("%Y-%m-%d %H:%M:%S"),

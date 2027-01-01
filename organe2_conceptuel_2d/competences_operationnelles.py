@@ -844,8 +844,127 @@ def _gen_documents_qc(raw: str, qa: str) -> Optional[ResultatCompetence]:
             nom_fichier_suggere=f"devis_pme_{today}.txt",
         )
 
-    # 4. Compte rendu de réunion & Plan d'action
-    if any(k in qa for k in ("compte rendu", "plan d'action", "plan action", "proces-verbal", "reunion")):
+    # 3-bis. Courriel / Message professionnel ou poli paramétré (0 token — report, annulation, relance, remerciement, demande)
+    if re.search(r"\b(?:courriel|e-?mail|mail|message\s+(?:poli|professionnel|court|pour)|mot\s+poli)\b", qa):
+        tutoiement = bool(re.search(r"\b(?:tutoie|amical|informel|ami|proche)\b", qa))
+        m_dest = re.search(r"\b(?:a|pour)\s+(?:mon|ma|notre|le|la)?\s*(collegue|patron|directeur|directrice|client|cliente|equipe|professeur|fournisseur|[A-ZÀ-Ý][a-zà-ÿ]{2,})\b", raw)
+        dest_lbl = m_dest.group(1) if m_dest else "[Nom]"
+        salut = f"Bonjour {dest_lbl}," if not dest_lbl.startswith("[") else "Bonjour [Nom],"
+        formule_fin = "Merci beaucoup,\n[Ton nom]" if tutoiement else "Cordialement,\n[Votre nom]"
+
+        # Identifier l'événement / objet principal
+        m_evt = re.search(
+            r"\b(r[eé]union|rencontre|rendez-vous|appel|entretien|pr[eé]sentation|d[eé]monstration|formation|atelier|d[eé]jeuner|souper|d[iî]ner)\b",
+            raw,
+            re.I,
+        )
+        evt = m_evt.group(1).lower() if m_evt else "notre rencontre"
+        art_evt = "notre " + evt if not evt.startswith("notre ") else evt
+
+        # A. Report / déplacement de date ou d'heure ("de mardi à jeudi après-midi")
+        if re.search(r"\b(?:reporter|decaler|deplacer|remettre|repousser|changer\s+(?:la\s+date|l'heure))\b", qa):
+            m_de_a = re.search(
+                r"\bde\s+([a-zà-ÿ0-9' -]{2,32}?)\s+[àa]\s+([a-zà-ÿ0-9' -]{2,35}?)(?:[.!?,;]|$)",
+                raw,
+                re.I,
+            )
+            m_vers = re.search(
+                r"\b(?:[àa]|pour|vers)\s+((?:lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche|demain|la\s+semaine\s+prochaine|\d{1,2}\s+[a-zà-ÿ]+)(?:\s+(?:matin|midi|apr[eè]s-midi|soir|[àa]\s*\d{1,2}\s*h(?:\d{2})?))?)",
+                raw,
+                re.I,
+            )
+            orig_d = m_de_a.group(1).strip() if m_de_a else ""
+            new_d = (m_de_a.group(2).strip() if m_de_a else (m_vers.group(1).strip() if m_vers else "[nouvelle date / heure]"))
+            ref_orig = f" prévue {orig_d}" if orig_d else ""
+            if tutoiement:
+                corps = (
+                    f"Objet : Report de {art_evt}\n\n"
+                    f"{salut}\n\n"
+                    f"Est-ce qu'il serait possible de reporter {art_evt}{ref_orig} à {new_d} ? "
+                    f"Dis-moi si ce nouveau créneau te convient ou propose-moi un autre moment.\n\n"
+                    f"{formule_fin}"
+                )
+            else:
+                corps = (
+                    f"Objet : Demande de report — {evt.capitalize()}{ref_orig}\n\n"
+                    f"{salut}\n\n"
+                    f"Serait-il possible de reporter {art_evt}{ref_orig} à {new_d} ? "
+                    f"Je m'excuse pour ce changement et m'adapterai volontiers à l'heure qui vous conviendra le mieux. "
+                    f"Merci de me confirmer si ce nouveau créneau vous convient.\n\n"
+                    f"{formule_fin}"
+                )
+            return ResultatCompetence(
+                "document_courriel_poli",
+                "DOCUMENT_PRATIQUE",
+                corps,
+                [f"Objet : report {evt}", f"De : {orig_d or 'date initiale'} -> {new_d}", "Ton poli et concis"],
+                {"type": "courriel_report", "objet": evt, "origine": orig_d, "cible": new_d},
+                est_document=True,
+                nom_fichier_suggere=f"courriel_report_{today}.txt",
+            )
+
+        # B. Annulation polie
+        if re.search(r"\b(?:annuler|decommander|ne\s+pourrai\s+pas\s+assister)\b", qa):
+            corps = (
+                f"Objet : Annulation — {evt.capitalize()}\n\n"
+                f"{salut}\n\n"
+                f"Je suis malheureusement dans l'obligation d'annuler {art_evt}. "
+                f"Je m'excuse sincèrement pour ce contretemps et reste disponible pour fixer une nouvelle date si vous le souhaitez.\n\n"
+                f"{formule_fin}"
+            )
+            return ResultatCompetence(
+                "document_courriel_poli",
+                "DOCUMENT_PRATIQUE",
+                corps,
+                [f"Annulation polie : {evt}"],
+                {"type": "courriel_annulation", "objet": evt},
+                est_document=True,
+                nom_fichier_suggere=f"courriel_annulation_{today}.txt",
+            )
+
+        # C. Remerciement
+        if re.search(r"\b(?:remercier|remerciement|merci)\b", qa):
+            corps = (
+                f"Objet : Remerciements\n\n"
+                f"{salut}\n\n"
+                f"Je tiens à vous remercier sincèrement pour votre temps et votre collaboration. "
+                f"N'hésitez pas à me revenir si vous avez besoin d'un complément d'information pour la suite.\n\n"
+                f"{formule_fin}"
+            )
+            return ResultatCompetence(
+                "document_courriel_poli",
+                "DOCUMENT_PRATIQUE",
+                corps,
+                ["Courriel de remerciement poli"],
+                {"type": "courriel_remerciement"},
+                est_document=True,
+                nom_fichier_suggere=f"courriel_merci_{today}.txt",
+            )
+
+        # D. Relance / suivi ou courriel professionnel générique
+        m_pour = re.search(r"\bpour\s+(.+?)(?:[.!?]|$)", raw, re.I)
+        sujet_libre = m_pour.group(1).strip() if m_pour else "faire le point"
+        corps = (
+            f"Objet : Suivi — {sujet_libre[:60].capitalize()}\n\n"
+            f"{salut}\n\n"
+            f"Je vous écris pour {sujet_libre}. "
+            f"Pourriez-vous me faire signe lorsque vous aurez un moment afin que nous puissions confirmer la suite ?\n\n"
+            f"{formule_fin}"
+        )
+        return ResultatCompetence(
+            "document_courriel_poli",
+            "DOCUMENT_PRATIQUE",
+            corps,
+            [f"Courriel poli : {sujet_libre[:50]}"],
+            {"type": "courriel_suivi", "sujet": sujet_libre},
+            est_document=True,
+            nom_fichier_suggere=f"courriel_{today}.txt",
+        )
+
+    # 4. Compte rendu de réunion & Plan d'action (jamais déclenché sur une demande de courriel/report/annulation)
+    if any(k in qa for k in ("compte rendu", "plan d'action", "plan action", "proces-verbal")) or (
+        "reunion" in qa and not re.search(r"\b(?:courriel|e-?mail|mail|message|reporter|decaler|annuler|inviter)\b", qa)
+    ):
         doc = (
             f"COMPTE RENDU & PLAN D'ACTION — {today}\n"
             f"Sujet : [OBJET DE LA RÉUNION] | Participants : [NOMS]\n\n"

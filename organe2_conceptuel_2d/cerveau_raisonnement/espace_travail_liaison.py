@@ -516,11 +516,36 @@ class EspaceTravailLiaison:
     # ------------------------------------------------------------------
 
     _NOISY_BRIDGE_TITLE = re.compile(
-        r"\b(?:par pays|liste des?|list of|homonymie|disambiguation|album|chanson|episode|saison|film\b|serie\b|dribbles?)\b",
+        r"\b(?:par pays|liste des?|list of|homonymie|disambiguation|album|chanson|episode|saison|film\b|serie\b|dribbles?|"
+        r"foreward|foreword|preface|table of contents|comprehensive guide to|welcome to the)\b",
+        re.I,
+    )
+    _NOISY_BRIDGE_EXCERPT = re.compile(
+        r"\b(?:foreward|foreword|welcome\s+to\s+the\s+comprehensive|table\s+of\s+contents|isbn\b|copyright\s+\d{4}|all\s+rights\s+reserved)\b",
+        re.I,
+    )
+    _EN_BRIDGE_MARKERS = re.compile(
+        r"\b(?:the|with|from|that|this|which|their|there|between|during|through|however|because|although|"
+        r"where|were|have|been|into|are|was|and|for|its|it's|important\s+to\s+note|measured\s+in|welcome\s+to|"
+        r"guide\s+to|of\s+the|in\s+the|is\s+a|is\s+the)\b",
+        re.I,
+    )
+    _FR_BRIDGE_MARKERS = re.compile(
+        r"\b(?:le|la|les|des|du|un|une|est|sont|dans|pour|par|avec|qui|que|sur|aux|entre|mais|donc|"
+        r"tandis|puisque|comme|cette|ces|leur|leurs|plus|moins|sans|sous|vers|chez)\b|[éèêàùçôîû]",
         re.I,
     )
     _FR_ENCYCLO_CARTS = frozenset({"cathedrale_wiki_fr", "web_wiki_fr_equilibre", "web_wiki_fr_div_live", "web_wiki_vital_live", "web_wikibooks_fr_live", "web_wikiversity_fr_live"})
     _EN_ENCYCLO_CARTS = frozenset({"web_wiki_en_equilibre", "web_wiki_en_div_live", "cathedrale_wiki_simple_en", "cathedrale_openstax", "cathedrale_manuels_logique", "cathedrale_savoirs", "cathedrale_openphi", "cathedrale_generics"})
+
+    @classmethod
+    def _est_texte_anglais_brut(cls, txt: str) -> bool:
+        s = (txt or "").strip()
+        if not s:
+            return False
+        en_hits = len(cls._EN_BRIDGE_MARKERS.findall(s))
+        fr_hits = len(cls._FR_BRIDGE_MARKERS.findall(s))
+        return en_hits >= 2 and en_hits > fr_hits * 1.4
 
     def _expand_bridge_tokens(self, expr: str) -> List[str]:
         """Extrait les tokens focaux spécifiques d'un côté du pont + équivalents bilingues FR<->EN."""
@@ -617,7 +642,7 @@ class EspaceTravailLiaison:
         if not rows:
             return None
 
-        scored: List[Tuple[float, str, str, str]] = []
+        scored: List[Tuple[float, bool, str, str, str]] = []
         for fid, tier, cart, concept in rows:
             if self._NOISY_BRIDGE_TITLE.search(str(concept or "")):
                 continue
@@ -631,9 +656,13 @@ class EspaceTravailLiaison:
                 continue
 
             excerpt, both_in_vert = self._best_connecting_excerpt(fiche, toks_a, toks_b)
-            if len(excerpt) < 20:
+            if len(excerpt) < 20 or self._NOISY_BRIDGE_EXCERPT.search(excerpt):
+                continue
+            # Écarter les extraits tautologiques qui répètent simplement leur propre titre mot pour mot
+            if norm_ascii(excerpt).strip(" .:") == norm_ascii(fiche.concept).strip(" .:") and tier != "OR":
                 continue
 
+            is_en = (cart in self._EN_ENCYCLO_CARTS) or self._est_texte_anglais_brut(f"{fiche.concept} {excerpt}")
             c_n = norm_ascii(fiche.concept)
             t_a = any(t in c_n for t in toks_a)
             t_b = any(t in c_n for t in toks_b)
@@ -647,23 +676,29 @@ class EspaceTravailLiaison:
                 sc += 2.0
             if both_in_vert:
                 sc += 3.5
-            if cart in self._FR_ENCYCLO_CARTS:
-                sc += 3.0
-            elif cart in self._EN_ENCYCLO_CARTS:
+            if cart in self._FR_ENCYCLO_CARTS and not is_en:
+                sc += 3.5
+            elif not is_en:
                 sc += 2.0
-            elif str(cart).startswith(("web_hal_", "web_doaj_")):
-                sc += 0.6
+            elif cart in self._EN_ENCYCLO_CARTS:
+                sc += 0.5
             else:
-                sc += 0.2
-            # Pénaliser les titres très longs d'articles académiques étroits
-            if len(fiche.concept) > 80 and tier != "OR":
-                sc -= 1.2
-            scored.append((sc, fiche.concept, excerpt, tier))
+                sc -= 1.0
+            # Pénaliser les titres très longs d'articles académiques étroits ou phrases-titres brutes
+            if len(fiche.concept) > 75 and tier != "OR":
+                sc -= 1.5
+            scored.append((sc, is_en, fiche.concept, excerpt, tier))
 
         if not scored:
             return None
-        scored.sort(key=lambda x: -x[0])
-        top_bridges = [(c, ex, tr) for _sc, c, ex, tr in scored[:2]]
+        scored.sort(key=lambda x: (x[1], -x[0]))  # Priorité absolue aux ponts propres en français (is_en=False) !
+        fr_bridges = [x for x in scored if not x[1]]
+        if fr_bridges:
+            # Si au moins un pont français propre existe, ne JAMAIS polluer la 2e phrase avec un fragment anglais brut !
+            chosen = fr_bridges[:2]
+        else:
+            chosen = scored[:1]
+        top_bridges = [(c, ex, tr) for _sc, _en, c, ex, tr in chosen]
         prose = rediger_pont_5m_prose(a, b, "INTERSECTION_5M", top_bridges)
         return {
             "mode": "EWLD/PONT_INTERSECTION_5M",

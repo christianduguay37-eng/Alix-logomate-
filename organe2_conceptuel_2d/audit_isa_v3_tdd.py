@@ -664,6 +664,85 @@ def main() -> int:
         f"def={p_def[:90]} | ref={p_ref[:90]}",
     )
 
+    # 9. Correctifs comparatifs (5 mécanismes généraux 0-token : Négation partielle, Courriel, Ponts FR, Entité fictive, Playbooks Comm)
+    r_np_none = cx.m4.verifier_sur_texte(
+        "Tous les étudiants n'ont pas réussi l'examen.",
+        "Est-ce que cela signifie qu'aucun étudiant n'a réussi l'examen ?",
+    )
+    r_np_all = cx.m4.verifier_sur_texte(
+        "Tous les étudiants n'ont pas réussi l'examen.",
+        "Est-ce que tous les étudiants ont réussi l'examen ?",
+    )
+    r_np_some = cx.m4.verifier_sur_texte(
+        "Tous les étudiants n'ont pas réussi l'examen.",
+        "Est-ce que certains étudiants n'ont pas réussi l'examen ?",
+    )
+    check(
+        "Patch 1 (D3 général) : NEGATION_PARTIELLE réfute 'aucun' et 'tous', confirme 'certains ne...pas'",
+        r_np_none.statut == "VERIF_REFUTE" and r_np_all.statut == "VERIF_REFUTE" and r_np_some.statut == "VERIF_CONFIRME",
+        f"none={r_np_none.statut}, all={r_np_all.statut}, some={r_np_some.statut}",
+    )
+
+    from competences_operationnelles import executer_competence_operationnelle
+    r_mail1 = executer_competence_operationnelle("Écris un court courriel poli pour reporter une réunion de mardi à jeudi après-midi.")
+    r_mail2 = executer_competence_operationnelle("Rédige un courriel pour annuler notre rendez-vous de demain.")
+    r_cr = executer_competence_operationnelle("Prépare un compte rendu de réunion avec plan d'action.")
+    check(
+        "Patch 4 (R1 général) : Courriel poli paramétré (report/annulation) sans casser compte rendu de réunion",
+        (
+            r_mail1 is not None and r_mail1.competence == "document_courriel_poli"
+            and "jeudi après-midi" in r_mail1.synthese.lower() and "mardi" in r_mail1.synthese.lower()
+            and r_mail2 is not None and r_mail2.competence == "document_courriel_poli" and "annul" in r_mail2.synthese.lower()
+            and r_cr is not None and r_cr.competence == "document_plan_action"
+        ),
+        f"m1={r_mail1.competence if r_mail1 else None} | m2={r_mail2.competence if r_mail2 else None} | cr={r_cr.competence if r_cr else None}",
+    )
+
+    from cerveau_raisonnement.espace_travail_liaison import EspaceTravailLiaison
+    check(
+        "Patch 3 (C2/C3 général) : Détecteur anglais brut + anti-préface sur ponts 5M",
+        EspaceTravailLiaison._est_texte_anglais_brut("It's important to note that entropy and information content are measured in bits")
+        and not EspaceTravailLiaison._est_texte_anglais_brut("La capacité thermique de l'océan régule le climat côtier."),
+        "filtre langue FR/EN ponts 5M",
+    )
+
+    if mem_1m.exists():
+        from memoire_procedurale_mmap import MemoireProceduraleMmap
+        from mmap_conceptuel_2d import SubstratConceptuelMmap
+        from alix_logomate_pipeline import AlixLogomatePipeline
+        sub_p = SubstratConceptuelMmap(mem_1m)
+        mp_p = MemoireProceduraleMmap(_HERE / "memoire_procedurale", dim=256, max_slots=4096)
+        try:
+            pipe_p = AlixLogomatePipeline(sub_p, memoire_procedurale=mp_p)
+            p_fict = pipe_p.repondre("Quelle est la population exacte de la planète fictive de Zorglub-sur-Quasar en 2029 ?", auto_apprendre=False)
+            p_hom = pipe_p.repondre("Quel est le produit intérieur brut exact de Valmont-sur-Vortex ?", auto_apprendre=False)
+            p_comm = pipe_p.repondre("Comment gérer un conflit avec un collègue qui refuse d'écouter ?", auto_apprendre=False)
+            p_fb = pipe_p.repondre("Comment donner un retour critique constructif sans braquer ?", auto_apprendre=False)
+            p_c2 = pipe_p.repondre("Quel est le lien entre entropie et information ?", auto_apprendre=False)
+            p_c3 = pipe_p.repondre("Quel est le lien entre climat et océan ?", auto_apprendre=False)
+            check(
+                "Patch 2 (H3 général) : Abstention sur entité fictive explicite ET nom composé inconnu (anti-homonyme)",
+                p_fict["statut"] == "ABSTENTION" and p_hom["statut"] == "ABSTENTION" and "moselle" not in p_hom["reponse"].lower(),
+                f"fict={p_fict['statut']} | hom={p_hom['statut']} ({p_hom['reponse'][:80]})",
+            )
+            check(
+                "Patch 3 live (C2/C3) : Ponts 5M 100 % français sans bruit anglais ni Foreward",
+                all(bad not in (p_c2["reponse"] + " " + p_c3["reponse"]).lower()
+                    for bad in ("it's important", "foreward", "welcome to the comprehensive"))
+                and "shannon" in p_c2["reponse"].lower()
+                and "océan" in p_c3["reponse"].lower(),
+                f"c2={p_c2['reponse'][:90]} | c3={p_c3['reponse'][:90]}",
+            )
+            check(
+                "Patch 5 (R2 général) : Playbooks OR Communication (conflit collègue + feedback constructif)",
+                "COMMUNICATION_RELATIONS" in p_comm["organe_source"] and "cadre privé" in p_comm["reponse"].lower()
+                and "COMMUNICATION_RELATIONS" in p_fb["organe_source"],
+                f"comm={p_comm['organe_source']} | fb={p_fb['organe_source']}",
+            )
+        finally:
+            mp_p.close()
+            sub_p.close()
+
     print("=" * 84)
     print(f"RÉSULTAT SUITE TDD JOUR 1 (ISA V3 · 5 CAS + MATRICES + FOCUS + N5-N6 + LIVE + SYM + EWLD) : {passed}/{total} PASS (0 token)")
     print("=" * 84)

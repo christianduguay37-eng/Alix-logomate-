@@ -297,11 +297,14 @@ def rediger_pont_5m_prose(
     # INTERSECTION_5M (1 ou 2 fiches ponts directes qui relient explicitement A et B)
     t1, ex1, _tier1 = ponts[0]
     ex1_c = (ex1 or "").strip().rstrip(".")
-    phrases = [f"Le lien entre {a_h} et {b_h} passe directement par « {t1} » : {ex1_c}."]
+    if norm_ascii(ex1_c) == norm_ascii(t1):
+        phrases = [f"Le lien entre {a_h} et {b_h} passe directement par {t1}."]
+    else:
+        phrases = [f"Le lien entre {a_h} et {b_h} passe directement par « {t1} » : {ex1_c}."]
     if len(ponts) >= 2:
         t2, ex2, _tier2 = ponts[1]
         ex2_c = (ex2 or "").strip().rstrip(".")
-        if ex2_c and norm_ascii(t2) != norm_ascii(t1):
+        if ex2_c and norm_ascii(t2) != norm_ascii(t1) and norm_ascii(ex2_c) != norm_ascii(t2):
             phrases.append(f"Ce pont est aussi éclairé par « {t2} » : {ex2_c}.")
     return " ".join(phrases)
 
@@ -482,6 +485,15 @@ def rediger_verdict_m4_prose(res: Any, prefix_memoire: bool = False) -> str:
             m_cl = re.search(r"\[«\s*(.+?)\s*»\]", rep)
             ext = f" (« {m_cl.group(1)} »)" if m_cl else ""
             return f"Non, ce n'est pas arrivé : le texte emploie un irréel du passé{ext}, ce qui indique précisément que le fait ne s'est pas produit."
+        if "NEGATION_PARTIELLE" in rep:
+            m_cl = re.search(r"«\s*(.+?)\s*»", rep)
+            cit_np = f"« {m_cl.group(1)} »" if m_cl else "cet énoncé"
+            if "jamais qu'aucun" in rep:
+                return (
+                    f"Non, cela ne veut pas dire qu'aucun ne l'a fait : {cit_np} est une négation partielle "
+                    f"— cela indique seulement qu'une partie ne l'a pas fait, ce qui laisse place au fait que d'autres l'aient fait."
+                )
+            return f"Non : {cit_np} est une négation partielle qui contredit une affirmation totale (« tous »)."
         # Nettoyer les préfixes de debug type "Non (réfuté par INTERDIRE vs PERMETTRE) :"
         m_q = re.search(r"«\s*(.+?)\s*»", rep)
         cit = f"Le texte indique au contraire : « {m_q.group(1)} »." if m_q else ""

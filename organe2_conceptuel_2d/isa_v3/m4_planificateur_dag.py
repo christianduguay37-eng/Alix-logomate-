@@ -845,6 +845,58 @@ class PlanificateurDAG:
         # --- PASSE CHIRURGICALE SUR LE TOP-2 DES PHRASES PORTEUSES DU FOCUS ---
         q_pol = q_frame.polarite if q_frame else +1
         for c_sc, c_fcov, cand_fr, c_rel in top_cands:
+            # 0. Négation partielle sur quantificateur universel ("Tous les X ne sont pas Y" = EXISTE(X, NON Y), JAMAIS AUCUN(X, Y))
+            if cand_fr.quantif == "NEGATION_PARTIELLE":
+                q_asks_none = bool(re.search(
+                    r"\b(?:aucun|aucune|personne|jamais|nul|nulle|zero|rien|pas\s+un\s+seul|none|no\s+one|nobody|never|neither)\b",
+                    q_low,
+                ))
+                q_asks_some_neg = bool(re.search(
+                    r"\b(?:au\s+moins\s+un|certains?|quelques|une\s+partie|partiellement|some|at\s+least\s+one)\b",
+                    q_low,
+                )) and has_effective_negation(q_clean)
+                q_asks_all_pos = bool(re.search(
+                    r"\b(?:tous|toutes|chaque|chacun|l'ensemble|all|every|everyone)\b",
+                    q_low,
+                )) and not has_effective_negation(q_clean) and not q_asks_none
+                if q_asks_none:
+                    return ResultatPlanDAG(
+                        operateur="VERIF",
+                        statut="VERIF_REFUTE",
+                        reponse=(
+                            f"Non (NEGATION_PARTIELLE — « {cand_fr.raw_clause} » signifie qu'une partie seulement ne l'a pas fait, "
+                            f"jamais qu'aucun ne l'a fait)."
+                        ),
+                        chaine_preuve=trace + [
+                            f"M2 Quantif=NEGATION_PARTIELLE ({cand_fr.fid}) : EXISTE(X, NON Y) != AUCUN(X, Y)",
+                            f"Question universalise en 'aucun' -> VERIF_REFUTE",
+                        ],
+                        trust_chaine="OR",
+                        confiance=0.97,
+                    )
+                if q_asks_all_pos:
+                    return ResultatPlanDAG(
+                        operateur="VERIF",
+                        statut="VERIF_REFUTE",
+                        reponse=(
+                            f"Non (NEGATION_PARTIELLE — « {cand_fr.raw_clause} » réfute que tous l'aient fait)."
+                        ),
+                        chaine_preuve=trace + [
+                            f"M2 Quantif=NEGATION_PARTIELLE ({cand_fr.fid}) : EXISTE(X, NON Y) contredit TOUS(X, Y)",
+                        ],
+                        trust_chaine="OR",
+                        confiance=0.97,
+                    )
+                if q_asks_some_neg:
+                    return ResultatPlanDAG(
+                        operateur="VERIF",
+                        statut="VERIF_CONFIRME",
+                        reponse=f"Oui (négation partielle) : « {cand_fr.raw_clause} » implique qu'au moins une partie ne l'a pas fait.",
+                        chaine_preuve=trace + [f"M2 Quantif=NEGATION_PARTIELLE ({cand_fr.fid}) -> EXISTE(X, NON Y) confirmé"],
+                        trust_chaine="OR",
+                        confiance=0.97,
+                    )
+
             # 1. Primitive antonyme directe (`PERMETTRE` vs `INTERDIRE`, `AUGMENTER` vs `DIMINUER`)
             if "ANTONYM_PRIM" in c_rel:
                 if (cand_fr.polarite < 0 and q_pol > 0) or (cand_fr.polarite > 0 and q_pol < 0):

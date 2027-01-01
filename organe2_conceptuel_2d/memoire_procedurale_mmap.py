@@ -143,7 +143,8 @@ _NON_PROC_RE = re.compile(
 _PROC_EXPLICIT_RE = re.compile(
     r"\b(procedure|playbook|checklist|marche\s+a\s+suivre|etapes?\s+pour|protocole|"
     r"comment\s+(?:faire|reagir|gerer|depanner|degeler|recuperer|sauvegarder|contester|changer|sortir|travailler|mettre|brancher|nettoyer|reparer|verifier|"
-    r"activer|acheter|preparer|retirer|migrer|publier|negocier|reecrire|cadrer|batir|isoler|enlever|rembourser|corriger|installer|presenter|bloquer)|"
+    r"activer|acheter|preparer|retirer|migrer|publier|negocier|reecrire|cadrer|batir|isoler|enlever|rembourser|corriger|installer|presenter|bloquer|"
+    r"donner|poser|dire|desamorcer|calmer|refuser|resoudre|regler|recadrer|communiquer)|"
     r"que\s+faire|quoi\s+faire|plan\s+d'urgence|en\s+cas\s+de|"
     r"degat\s+d'eau|inondation\s+sous-sol|tuyau\s+gele|panne\s+(?:electrique|de\s+courant|wifi)|"
     r"char\s+(?:ne\s+)?part\s+pas|auto\s+(?:ne\s+)?demarre\s+pas|voiture\s+(?:ne\s+)?demarre\s+pas|survolter|booster|"
