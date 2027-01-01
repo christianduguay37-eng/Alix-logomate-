@@ -84,6 +84,8 @@ _RE_HOMONYM_OR_STUB = re.compile(
     r"(?:may\s+refer\s+to|peut\s+d[ée]signer|page\s+d'homonymie|\(homonymie\)|disambiguation|"
     r"est\s+(?:un|une|le|la)\s+(?:[a-zà-ÿ-]+\s+){0,3}(?:film|album|roman|single|chanson|[ée]pisode|jeu\s+vid[ée]o|bande\s+dessin[ée]e|s[ée]rie\s+t[ée]l[ée]vis[ée]e|compagnie\s+de\s+(?:nouveau\s+)?cirque|footballeur|joueur|chanteur|chanteuse|acteur|actrice|r[ée]alisateur|homme\s+politique|femme\s+politique)|"
     r"roman\s+de\s+la\s+s[ée]rie|sana\s+et\s+amel|\bn[ée]e?\s+le\s+\d{1,2}\s+[a-zéû]+|"
+    r"\b(?:sarl|eurl|sasu|soci[ée]t[ée]\s+anonyme)\b|\b[ée]tait\s+une\s+(?:sarl|entreprise|soci[ée]t[ée])\b|"
+    r"\b[ée]tude\s+(?:biom[ée]dicale\s+)?libre\s+acc[èe]s\b|"
     r"\bhommage\s+[àa]\b|\bs'est\s+[ée]teint(?:e)?\b|\bin\s+memoriam\b|\bn[ée]crologie\b|\bd[ée]c[ée]d[ée]e?\s+le\b)",
     re.I,
 )

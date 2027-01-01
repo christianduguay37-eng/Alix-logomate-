@@ -37,6 +37,8 @@ memoire_etat_interne/
 moisson_web_github_cursor.json
 _restaurations/
 rapport_sommeil_logomate.json
+journal_sessions.jsonl
+memoire_preuves_certifiees.jsonl
 
 # OS / IDE
 .DS_Store

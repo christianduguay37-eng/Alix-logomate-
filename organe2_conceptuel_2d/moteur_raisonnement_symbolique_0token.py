@@ -937,31 +937,82 @@ class MoteurRaisonnementSymbolique0Token:
                     "faits": [f"{body} -> {cls}"],
                 }
 
-        # 1B. Déduction logique naturelle en français : "Si P -> Q et non Q, que peut-on conclure ?" / Modus Ponens / Tollens / Sophismes
-        m_nat_log = re.match(
-            r"^(?:si\s+)([A-Za-z][A-Za-z0-9_]*)\s*(?:->|=>|→|implique)\s*([A-Za-z][A-Za-z0-9_]*)\s+"
-            r"(?:et|,)\s*(?:(non|pas|~|¬)\s*)?([A-Za-z][A-Za-z0-9_]*)\s*"
-            r"(?:(?:,\s*)?(?:que\s+peut[- ]on\s+conclure|quelle\s+est\s+la\s+conclusion|alors|donc|on\s+conclut\s+quoi)\s*\??)?$",
-            q,
-            re.I,
-        )
-        if m_nat_log:
-            p_var = m_nat_log.group(1).strip()
-            q_var = m_nat_log.group(2).strip()
-            neg_2 = bool(m_nat_log.group(3))
-            v2 = m_nat_log.group(4).strip()
-            if v2.lower() == p_var.lower() and not neg_2:
-                rep = f"Par Modus Ponens, puisque {p_var} implique {q_var} et que {p_var} est vrai, on conclut logiquement {q_var}."
-                return {"mode": "RAISONNEMENT_SYMBOLIQUE/MODUS_PONENS", "statut_pipeline": "PROUVE", "signe_logique": 1, "synthese": rep, "faits": [f"{p_var} -> {q_var}, {p_var} |- {q_var}"]}
-            if v2.lower() == q_var.lower() and neg_2:
-                rep = f"Par Modus Tollens, puisque {p_var} implique {q_var} et que {q_var} est faux (non {q_var}), on conclut logiquement non {p_var}."
-                return {"mode": "RAISONNEMENT_SYMBOLIQUE/MODUS_TOLLENS", "statut_pipeline": "PROUVE", "signe_logique": 1, "synthese": rep, "faits": [f"{p_var} -> {q_var}, ~{q_var} |- ~{p_var}"]}
-            if v2.lower() == q_var.lower() and not neg_2:
-                rep = f"Attention, on ne peut rien conclure sur {p_var} : déduire {p_var} à partir de {p_var} → {q_var} et {q_var} serait le sophisme de l'affirmation du conséquent (une autre cause peut avoir produit {q_var})."
-                return {"mode": "RAISONNEMENT_SYMBOLIQUE/SOPHISME_CONSEQUENT", "statut_pipeline": "REFUTE", "signe_logique": -1, "synthese": rep, "faits": [f"{p_var} -> {q_var}, {q_var} |/- {p_var}"]}
-            if v2.lower() == p_var.lower() and neg_2:
-                rep = f"Attention, on ne peut rien conclure sur {q_var} : déduire non {q_var} à partir de {p_var} → {q_var} et non {p_var} serait le sophisme de la négation de l'antécédent ({q_var} peut quand même être vrai pour une autre raison)."
-                return {"mode": "RAISONNEMENT_SYMBOLIQUE/SOPHISME_ANTECEDENT", "statut_pipeline": "REFUTE", "signe_logique": -1, "synthese": rep, "faits": [f"{p_var} -> {q_var}, ~{p_var} |/- ~{q_var}"]}
+        # 1B. Déduction logique naturelle en français (chaîne de 1 à N implications : Modus Ponens/Tollens chaîné & Sophismes)
+        impls = re.findall(r"\b([A-Za-z][A-Za-z0-9_]*)\s*(?:->|=>|→|implique)\s*([A-Za-z][A-Za-z0-9_]*)\b", q, re.I)
+        if impls and re.search(r"^(?:si\b|sachant\b|supposons\b)", q, re.I):
+            vars_set = {u for u, _ in impls} | {v for _, v in impls}
+            vars_lower = {v.lower(): v for v in vars_set}
+            # Retirer les expressions d'implication pour isoler le fait observé (`non C`, `Q`, `P`, etc.)
+            reste = re.sub(r"\b[A-Za-z][A-Za-z0-9_]*\s*(?:->|=>|→|implique)\s*[A-Za-z][A-Za-z0-9_]*\b", " ", q, flags=re.I)
+            # Couper avant la question finale ("que peut-on conclure sur A ?")
+            m_qpart = re.search(r"(?:que\s+peut[- ]on\s+conclure|quelle\s+est\s+la\s+conclusion|on\s+conclut\s+quoi)(?:\s+sur\s+([A-Za-z][A-Za-z0-9_]*))?", reste, re.I)
+            target_var = vars_lower.get(m_qpart.group(1).lower()) if (m_qpart and m_qpart.group(1)) else None
+            obs_zone = reste[: m_qpart.start()] if m_qpart else reste
+            m_obs = re.search(r"\b(?:(non|pas|~|¬)\s*)?([A-Za-z][A-Za-z0-9_]*)\b(?!.*\b(?:non|pas|~|¬)?\s*[A-Za-z]\b)", obs_zone, re.I)
+            # Rechercher explicitement une variable appartenant à `vars_set` dans `obs_zone`
+            obs_hit: Optional[Tuple[bool, str]] = None
+            for m_cand in re.finditer(r"\b(?:(non|pas|~|¬)\s*)?([A-Za-z][A-Za-z0-9_]*)\b", obs_zone, re.I):
+                cand_v = m_cand.group(2)
+                if cand_v.lower() in vars_lower:
+                    obs_hit = (bool(m_cand.group(1)), vars_lower[cand_v.lower()])
+            if obs_hit is not None:
+                obs_neg, obs_v = obs_hit
+                # Propagation exacte sur le graphe d'implications (Modus Ponens avant si vrai, Modus Tollens arrière si faux)
+                fwd: Dict[str, List[str]] = {}
+                bwd: Dict[str, List[str]] = {}
+                for u, v in impls:
+                    fwd.setdefault(u, []).append(v)
+                    bwd.setdefault(v, []).append(u)
+
+                if not obs_neg:
+                    # Modus Ponens chaîné depuis obs_v = VRAI
+                    reached: List[str] = []
+                    cur = obs_v
+                    seen = {cur}
+                    while fwd.get(cur):
+                        nxt = next((x for x in fwd[cur] if x not in seen), None)
+                        if nxt is None:
+                            break
+                        seen.add(nxt)
+                        reached.append(nxt)
+                        cur = nxt
+                    if reached and (target_var is None or target_var in reached):
+                        cible = target_var or reached[-1]
+                        chaine_s = " → ".join(f"{u} → {v}" for u, v in impls)
+                        rep = f"Par Modus Ponens{' chaîné' if len(reached) > 1 else ''}, puisque {chaine_s} et que {obs_v} est vrai, on conclut logiquement {cible}."
+                        return {"mode": "RAISONNEMENT_SYMBOLIQUE/MODUS_PONENS", "statut_pipeline": "PROUVE", "signe_logique": 1, "synthese": rep, "faits": [f"{chaine_s}, {obs_v} |- {cible}"]}
+                    # Sinon affirmation du conséquent !
+                    prev_nodes = bwd.get(obs_v) or []
+                    cible_f = target_var or (prev_nodes[0] if prev_nodes else impls[0][0])
+                    rep = f"Attention, on ne peut rien conclure sur {cible_f} : déduire {cible_f} à partir de {obs_v} serait le sophisme de l'affirmation du conséquent (une autre cause peut avoir produit {obs_v})."
+                    return {"mode": "RAISONNEMENT_SYMBOLIQUE/SOPHISME_CONSEQUENT", "statut_pipeline": "REFUTE", "signe_logique": -1, "synthese": rep, "faits": [f"{obs_v} |/- {cible_f}"]}
+                else:
+                    # Modus Tollens chaîné depuis obs_v = FAUX (remonte les implications en sens inverse !)
+                    reached_f: List[str] = []
+                    cur = obs_v
+                    seen = {cur}
+                    while bwd.get(cur):
+                        prv = next((x for x in bwd[cur] if x not in seen), None)
+                        if prv is None:
+                            break
+                        seen.add(prv)
+                        reached_f.append(prv)
+                        cur = prv
+                    if reached_f and (target_var is None or target_var in reached_f):
+                        cible = target_var or reached_f[-1]
+                        chaine_s = " et ".join(f"{u} → {v}" for u, v in impls)
+                        etapes_mt = " → ".join([f"non {obs_v}"] + [f"non {x}" for x in reached_f])
+                        rep = (
+                            f"Par Modus Tollens{' chaîné' if len(reached_f) > 1 else ''}, puisque {chaine_s} "
+                            f"et que {obs_v} est faux (non {obs_v}), on remonte la chaîne ({etapes_mt}) "
+                            f"et on conclut logiquement non {cible}."
+                        )
+                        return {"mode": "RAISONNEMENT_SYMBOLIQUE/MODUS_TOLLENS", "statut_pipeline": "PROUVE", "signe_logique": 1, "synthese": rep, "faits": [f"{chaine_s}, ~{obs_v} |- ~{cible}"]}
+                    # Sinon négation de l'antécédent !
+                    nxt_nodes = fwd.get(obs_v) or []
+                    cible_f = target_var or (nxt_nodes[0] if nxt_nodes else impls[-1][1])
+                    rep = f"Attention, on ne peut rien conclure sur {cible_f} : déduire non {cible_f} à partir de non {obs_v} serait le sophisme de la négation de l'antécédent ({cible_f} peut quand même être vrai pour une autre raison)."
+                    return {"mode": "RAISONNEMENT_SYMBOLIQUE/SOPHISME_ANTECEDENT", "statut_pipeline": "REFUTE", "signe_logique": -1, "synthese": rep, "faits": [f"~{obs_v} |/- ~{cible_f}"]}
 
         # 2. Résolution mathématique directe en conversation ("résous l'équation 3x - 7 = 14", "résous 2x + 5 = 17", "dérive x^3 + 2x", "factorise 392")
         m_res = re.match(

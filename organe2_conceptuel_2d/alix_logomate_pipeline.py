@@ -52,6 +52,7 @@ from competences_operationnelles import executer_competence_operationnelle
 from cycle_circadien_sommeil_0token import CycleSommeilLogomate
 from distillateur_amont_0llm import distiller_en_alix_2d_0llm
 from double_stric import MoteurDoubleSTRIC
+from entrainement_alix import MoteurEntrainementAlix0Token
 from etat_interne_veralume import EtatInterneVeralume, detecter_signal_humain
 from executeur_outils_pc import ExecuteurOutilsPC, ResultatOutilPC
 from identite_alix import NoyauIdentiteAlix
@@ -311,6 +312,12 @@ class AlixLogomatePipeline:
         self.moteur_innovation_6p = MoteurInnovation6Paliers0Token()
         self.analyseur_discours = AnalyseurDiscours0Token()
         self.cortex_isa_v3 = CortexISAV3(ledger_path=self.substrat_2d.store_dir / "isa_v3_patches.jsonl")
+        train_dir = (
+            self.substrat_2d.store_dir.parent / "memoire_entrainement"
+            if self.substrat_2d.store_dir.name == "memoire"
+            else self.substrat_2d.store_dir / "_memoire_entrainement"
+        )
+        self.moteur_entrainement = MoteurEntrainementAlix0Token(store_dir=train_dir)
         self.pont_raisonnement = PontRaisonnementAutonome(substrat_2d=self.substrat_2d)
         self.cortex_reflexion = CortexReflexionMultiEtapes(
             substrat_2d=self.substrat_2d,
@@ -729,6 +736,24 @@ class AlixLogomatePipeline:
                 details={"operationnel_verbatim": True, "identite_type": res_id["type"], "identite_data": res_id.get("data") or {}},
             )
 
+        # 1A-ter3. Moteur d'Entraînement & d'Acquisition de Capacités 0-Token (bilan, non-régression, apprentissage 1-coup)
+        res_gym = self.moteur_entrainement.executer_demande_conversation(raw_q, self)
+        if res_gym is not None:
+            st_g = str(res_gym.get("statut") or "PROUVE")
+            return PreuveAmont(
+                question_brute=raw_q,
+                question_normalisee=raw_q,
+                registre_qc="R2_BANC_DE_BOIS",
+                organe_source=res_gym["mode"],
+                statut=st_g,
+                signe_logique=-1 if st_g == "REFUTE" else 1,
+                synthese_niveau0=res_gym["synthese"],
+                faits_prouves=res_gym.get("faits") or [],
+                alertes_lucifer=alertes_in,
+                elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                details={"operationnel_verbatim": True, "gym_data": res_gym.get("data") or {}},
+            )
+
         # 1A. Préfixes directs Bus / KSIL (`eco:`, `lean:`, `github:`, `def `, `smt:`, `stoich:`, `lmh:`...)
         # Court-circuite la normalisation QC qui altérerait le code ou les symboles formels !
         is_direct_formal_cmd = low_raw.startswith(_BUS_PREFIXES) or low_raw.startswith(_KSIL_PREFIXES) or (
@@ -907,6 +932,25 @@ class AlixLogomatePipeline:
                         "data": res_op.details,
                     },
                 )
+
+        # 1E-bis. Capacités Dynamiques 0-Token apprises par le Moteur d'Entraînement (Diagnostics, Calculateurs AST, Gabarits)
+        res_cap_dyn = self.moteur_entrainement.registre_capacites.executer(raw_q) or (
+            self.moteur_entrainement.registre_capacites.executer(q_norm) if q_norm != raw_q else None
+        )
+        if res_cap_dyn is not None:
+            return PreuveAmont(
+                question_brute=raw_q,
+                question_normalisee=q_norm,
+                registre_qc=registre,
+                organe_source=f"Capacite_Dynamique/{res_cap_dyn['type_cap']}:{res_cap_dyn['cid']}",
+                statut="PROUVE",
+                signe_logique=1,
+                synthese_niveau0=res_cap_dyn["synthese"],
+                faits_prouves=res_cap_dyn.get("faits") or [],
+                alertes_lucifer=alertes_in,
+                elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                details={"operationnel_verbatim": True, "capacite_dynamique": res_cap_dyn},
+            )
 
         # 1F. Moteur de Scénarios & Prévision Apprenant (Multi-Zoom Duguay, Monte Carlo, Et-Si 2D, Brier)
         if self.enable_scenarios:
@@ -1308,6 +1352,38 @@ class AlixLogomatePipeline:
                 details={"garde_entite_imaginaire": _cible_fict},
             )
 
+        # 2E-0b. Garde Souveraine Année Future (fait/lauréat/statistique d'une année strictement future sans demande de simulation)
+        _cur_year = time.localtime().tm_year
+        _fut_years = [int(y) for y in re.findall(r"\b(20[2-9]\d|21\d{2})\b", raw_q) if int(y) > _cur_year]
+        _is_forecast_req = bool(re.search(
+            r"\b(?:sc[ée]nario|simule|simuler|pr[ée]voi|pr[ée]diction|projection|monte\s+carlo|hypoth[èe]se|si\s+|"
+            r"int[ée]r[êe]ts?\s+compos[ée]s?|pr[êe]t|hypoth[èe]que|[ée]pargne|placement|investir|planifier)\b",
+            low_raw,
+        ))
+        _asks_past_or_fact = bool(re.search(
+            r"\b(?:qui\s+a\s+|quel\s+est|quelle\s+est|combien|remport[ée]|gagn[ée]|prix\s+nobel|[ée]lection|champion|"
+            r"pib|population|r[ée]sultat|vainqueur|laur[ée]at|s'est\s+pass[ée]|a\s+eu\s+lieu)\b",
+            low_raw,
+        ))
+        if _fut_years and _asks_past_or_fact and not _is_forecast_req and not _is_creative_req:
+            _fy = max(_fut_years)
+            return PreuveAmont(
+                question_brute=raw_q,
+                question_normalisee=q_norm,
+                registre_qc=registre,
+                organe_source="Abstention_Souveraine",
+                statut="ABSTENTION",
+                signe_logique=0,
+                synthese_niveau0=(
+                    f"Je ne peux pas te donner un fait établi pour {_fy} : cette année est dans le futur "
+                    f"(nous sommes en {_cur_year}) et l'événement n'a pas encore eu lieu."
+                ),
+                requete_cherche=f"evenement {_fy}",
+                alertes_lucifer=alertes_in,
+                elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                details={"garde_annee_future": _fy},
+            )
+
         # 2E-bis. Vérifier d'abord une éventuelle RÉFUTATION M- (Règle du Feu validée en 2D, ex. "Le RAID remplace une sauvegarde ?")
         chaine_2d = self.moteur_2d.raisonner(q_norm)
         # Garde Anti-Homonyme sur noms propres composés à trait d'union (ex. "Valmont-sur-Vortex", "Zorblax-9000", "Kraznov-412") :
@@ -1449,7 +1525,7 @@ class AlixLogomatePipeline:
                 f0 = chaine_2d.fiches_actives[0]
                 ref_trace: Optional[Dict[str, Any]] = None
                 res_ref = self.cortex_reflexion.reflechir_en_prose(
-                    raw_q,
+                    q_norm,
                     chaine_2d=chaine_2d,
                     identite=self.identite,
                     etat_interne=self.etat_interne,
@@ -1787,7 +1863,8 @@ class AlixLogomatePipeline:
         reponse_cand, meta_bouche = self.verbaliser_aval(preuve)
 
         # Clôture Délibérative Interne Double STRIC (V1..V4, O4≻O3≻O2, 85 Skills, Évaluateur & Recyclage réel V4->V2)
-        res_stric = self.moteur_double_stric.deliberer_et_cloturer(question, preuve, reponse_cand)
+        q_eval = preuve.question_normalisee or question
+        res_stric = self.moteur_double_stric.deliberer_et_cloturer(q_eval, preuve, reponse_cand)
         reponse = epurer_prose_naturelle(
             res_stric.reponse_finale,
             question=question,

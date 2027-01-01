@@ -312,6 +312,7 @@ class EvaluateurReponses0Token:
                 "INNOVATION", "EXPLORATEUR", "SCENARIO", "AGENTIF", "SOMMEIL",
                 "IDENTITE", "MEMOIRE_PROPRE", "MEMOIRE_TRAVAIL", "MEMOIRE_PRATIQUE",
                 "MEMOIRE_PROCEDURALE", "COMPETENCE_OPERATIONNELLE", "HUMOUR",
+            "CAPACITE_DYNAMIQUE", "GYM_ENTRAINEMENT",
             )
         )
         hijack_conv = (

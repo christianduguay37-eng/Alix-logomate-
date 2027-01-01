@@ -689,12 +689,21 @@ class MoteurAgentifTH117:
             cible_d = m_p.group(1).strip(" .,;?!") if m_p else str(_DEFAULT_WORKSPACE)
             return self.mission_lister_dossier(cible_d)
 
-        # 5. Recherche de fichier (`find_file`)
+        # 5. Recherche de fichier (`find_file` : par nom avec extension OU par mot-clé "qui contiennent <mot>")
         if _RE_MISSION_FIND_FILE.search(raw):
             m_f = _RE_FILENAME.search(raw)
             m_p = _RE_PATH_WIN.search(raw)
-            if m_f:
-                return self.mission_chercher_fichier(m_f.group(1), racine=(m_p.group(1).strip(" .,;?!") if m_p else None))
+            cible_find = m_f.group(1) if m_f else ""
+            if not cible_find:
+                m_kw = re.search(
+                    r"\b(?:qui\s+contiennent|contenant|avec\s+le\s+mot|nomm[ée]s?|portant\s+le\s+nom|appel[ée]s?)\s+['\"«]?([A-Za-z0-9_.*-]{2,40})['\"»]?",
+                    raw,
+                    re.I,
+                )
+                if m_kw:
+                    cible_find = m_kw.group(1).strip(" '\",.;:?!")
+            if cible_find:
+                return self.mission_chercher_fichier(cible_find, racine=(m_p.group(1).strip(" .,;?!") if m_p else None))
 
         # 6. Lecture + Résumé de fichier en N points (`find_file` + `read_file` + synthèse extractive)
         if _RE_MISSION_READ_FILE.search(raw):

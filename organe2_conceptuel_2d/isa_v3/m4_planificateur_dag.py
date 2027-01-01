@@ -71,8 +71,10 @@ def _toks_clean(txt: str) -> Set[str]:
         out.add(w)
         if len(w) > 4 and w.endswith("s") and not w.endswith("ss"):
             out.add(w[:-1])
-        elif len(w) > 5 and w.endswith(("ed", "ee", "er")):
+        if len(w) >= 5 and w.endswith(("ed", "ee", "er", "es")):
             out.add(w[:-2])
+        elif len(w) >= 5 and w.endswith("e") and not w.endswith(("ie", "ue")):
+            out.add(w[:-1])
         elif len(w) > 5 and w.endswith("ing"):
             out.add(w[:-3])
     return out
@@ -80,11 +82,16 @@ def _toks_clean(txt: str) -> Set[str]:
 
 def _extract_hour(txt: str) -> Optional[float]:
     m = re.search(r"\b(\d{1,2})\s*h(?:\s*(\d{2}))?\b", txt, re.I)
-    if not m:
-        return None
-    h = float(m.group(1))
-    mins = float(m.group(2)) / 60.0 if m.group(2) else 0.0
-    return h + mins
+    if m:
+        h = float(m.group(1))
+        mins = float(m.group(2)) / 60.0 if m.group(2) else 0.0
+        return h + mins
+    low = norm_ascii(txt)
+    if re.search(r"\bminuit\b", low):
+        return 24.0
+    if re.search(r"\bmidi\b", low):
+        return 12.0
+    return None
 
 
 _NUM_WORDS_EN_FR: Dict[str, int] = {

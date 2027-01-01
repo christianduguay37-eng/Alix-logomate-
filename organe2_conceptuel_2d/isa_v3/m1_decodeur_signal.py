@@ -118,6 +118,7 @@ _BASE_LEXIQUE_FR: Set[str] = {
     "va", "vais", "vas", "allons", "allez", "vont", "allait", "ira", "veut", "veux", "veulent", "voulait",
     "selon", "d'après", "après", "avant", "pendant", "depuis", "durant", "contre", "malgré", "hors",
     "ce", "cet", "cette", "ces", "ça", "cela", "ceci", "c'est", "qui", "que", "quoi", "dont", "par", "pour",
+    "quel", "quelle", "quels", "quelles", "comment", "pourquoi", "quand", "combien", "différence", "virus", "bactérie",
     "dans", "sur", "avec", "sans", "sous", "entre", "vers", "chez", "se", "son", "sa", "ses", "mon",
     "ma", "mes", "ton", "ta", "tes", "notre", "votre", "leur", "leurs", "il", "elle", "ils", "elles",
     "on", "nous", "vous", "je", "tu", "lui", "moi", "toi", "eux", "y", "ne", "pas", "plus", "moins",
@@ -203,6 +204,11 @@ _DIRECT_NOISE_MAP: Dict[str, str] = {
     "jsuis": "je suis",
     "ya": "il y a",
     "y'a": "il y a",
+    "ser": "sert",
+    "koi": "quoi",
+    "ordi": "ordinateur",
+    "interdi": "interdit",
+    "stationer": "stationner",
 }
 
 # Préfixes élidés français pour la coupe Viterbi ("lusage" -> "l'" + "usage", "desayer" -> "d'" + "essayer")
@@ -234,7 +240,7 @@ _VERBS_AFTER_CA = {
     "empeche", "empêche", "marche", "fonctionne", "prouve", "montre", "veut", "peut", "doit",
     "fait", "va", "vient", "donne", "change", "coute", "coûte", "prend", "donne", "semble",
     "parait", "paraît", "reste", "devient", "depend", "dépend", "suffit", "explique", "implique",
-    "confirme", "refute", "réfute", "bloque", "aide", "sert", "compte", "arrive", "passe", "ne", "n'a",
+    "confirme", "refute", "réfute", "bloque", "aide", "sert", "ser", "compte", "arrive", "passe", "ne", "n'a",
     "n'est", "a", "est", "etait", "était", "sera",
 }
 _AFTER_SONT = {
@@ -304,20 +310,21 @@ class DecodeurSignalBrut:
             return None
         best_w = None
         best_cost = 999.0
+        max_allowed_d = 1 if len(tok_ascii) <= 5 else 2
         for w in cands:
             wa = norm_ascii(w)
-            if abs(len(wa) - len(tok_ascii)) > 2:
+            if abs(len(wa) - len(tok_ascii)) > max_allowed_d:
                 continue
             if wa[0] != tok_ascii[0]:
                 continue
-            d = _edit_distance(tok_ascii, wa, max_d=2)
-            if d > 2:
+            d = _edit_distance(tok_ascii, wa, max_d=max_allowed_d)
+            if d > max_allowed_d:
                 continue
             cost = d + 0.15 * abs(len(wa) - len(tok_ascii))
             if cost < best_cost:
                 best_cost = cost
                 best_w = w
-        if best_w is not None and best_cost <= 2.2:
+        if best_w is not None and best_cost <= (1.2 if len(tok_ascii) <= 5 else 2.2):
             conf = max(0.65, round(1.0 - 0.15 * best_cost, 2))
             return best_w, conf
         return None
@@ -445,7 +452,10 @@ class DecodeurSignalBrut:
                 new_tok = "sont"
             elif low == "et" and prev_w in _BEFORE_EST and nxt_w in _AFTER_EST:
                 new_tok = "est"
-            elif low == "a" and prev_w in {"jusqu", "grace", "quant", "suite", "face", "droit", "acces", "acceder", "tend", "vise", "pret", "obliger", "forcer", "reussir", "echouer", "commencer", "continuer"}:
+            elif low == "a" and (
+                prev_w in {"jusqu", "grace", "quant", "suite", "face", "droit", "acces", "acceder", "tend", "vise", "pret", "obliger", "forcer", "reussir", "echouer", "commencer", "continuer", "sert", "ser"}
+                or nxt_w in {"quoi", "koi", "qui", "rien"}
+            ):
                 new_tok = "à"
             elif low == "ou" and prev_w in {"cas", "moment", "jour", "lieu", "endroit", "la", "d", "par"}:
                 new_tok = "où"
@@ -489,8 +499,8 @@ class DecodeurSignalBrut:
                     corrections.append(CorrectionSignal(tok, parts[idx], meth, 0.95))
                 continue
 
-            # GARDE OOV STRICTE : un mot déjà valide du lexique n'est JAMAIS touché par Viterbi/phonétique !
-            if self.est_dans_lexique(tok):
+            # GARDE OOV STRICTE : un mot déjà valide du lexique OU portant un accent français authentique (ex. `licencié`) n'est JAMAIS charcuté !
+            if self.est_dans_lexique(tok) or any(ch in "éèêàùçîôûëïü" for ch in tok.lower()):
                 continue
 
             # Tenter d'abord Viterbi si le jeton est long ou commence par une élision probable

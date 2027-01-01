@@ -170,7 +170,7 @@ class ResultatCompilationISA:
 _LEX_PRIMITIVES: List[Tuple[str, str, int, Optional[str]]] = [
     # Normes & Règles (Famille 4)
     (r"\b(?:proscrit|proscrire|interdit|interdire|interdite|defend|prohibe|prohibited|forbidden|banned|outlawed|illegal|illegally)\b", "INTERDIRE", -1, "EMPECHER"),
-    (r"\b(?:permet|permettre|(?<!sans\s)permis|autorise|autoriser|autorisee?|legal|legale|legalement|allowed|permitted|legally|can\s+legally)\b", "PERMETTRE", +1, None),
+    (r"\b(?:permet|permettre|(?<!sans\s)permis|autorise|autoriser|autorisee?|legal|legale|legalement|peut-on|puis-je|allowed|permitted|legally|can\s+legally)\b", "PERMETTRE", +1, None),
     (r"\b(?:doit|doivent|faut|oblige|obliger|obligatoire|impose|imposer|imposes?|tenu\s+de|devient\s+(?:donc\s+)?urgent|est\s+urgent|il\s+importe|il\s+convient|il\s+s'impose|must|mandatory|required|have\s+to|urgent\s+to)\b", "OBLIGER", +1, "FORCER"),
     (r"\b(?:dispense|exempter|exonere|exoneree|exempt|waived)\b", "DISPENSER", +1, None),
     (r"\b(?:sauf\s+si|a\s+moins\s+que|exception|hormis|unless|except)\b", "EXCEPTION_DE", -1, None),
@@ -263,7 +263,7 @@ def has_effective_negation(clause: str) -> bool:
 _QUANT_DESC_PAT = re.compile(r"\b(?:aucun|aucune|jamais|rarement|[àa]\s+peine|peu\s+de|moins\s+de|au\s+plus|seul|seule|uniquement|none|never|rarely|hardly|few|at\s+most|only|solely)\b", re.IGNORECASE)
 _QUANT_ASC_PAT = re.compile(r"\b(?:tous|toutes|chaque|toujours|au\s+moins|plus\s+de|la\s+plupart|all|every|always|at\s+least|most)\b", re.IGNORECASE)
 _NEG_PARTIELLE_UNIV_PAT = re.compile(
-    r"\b(tous\s+(?:les\s+)?[a-zà-ÿ'-]{2,30}|toutes\s+(?:les\s+)?[a-zà-ÿ'-]{2,30}|chaque\s+[a-zà-ÿ'-]{2,30})\s+"
+    r"\b((?:tous|toutes)\s+(?:les\s+)?[a-zà-ÿ'-]{2,30}(?:\s+(?:de|du|des|d'|en|dans|au|aux|[àa])\s+(?:la\s+|le\s+|les\s+|l')?[a-zà-ÿ'-]{2,30}){0,2}|chaque\s+[a-zà-ÿ'-]{2,30})\s+"
     r"(?:ne\s+|n')([a-zà-ÿ']+(?:\s+[a-zà-ÿ']+){0,2})\s+pas\s+([^,.;!?]{2,80})|"
     r"\bnot\s+all\s+([a-z'-]{2,30})\s+([^,.;!?]{2,80})",
     re.IGNORECASE,
@@ -645,15 +645,18 @@ class CompilateurFramesISA:
                         patient=f"@{fid_mid}", polarite=+1, modalite="CERTAIN",
                         source=cur_source, strate="OBS", raw_clause=cl, karttunen_sig="EPISTEMIQUE",
                     ))
+                    ag_inner = re.sub(r"\b(?:a|ont|avait|avaient|avoir|est|sont|n'a|ne|pas)\b", "", m_nest.group(4) or "", flags=re.I).strip(" ,;:")
+                    prop_full = f"{ag_inner} {inner_txt}".strip() if ag_inner else inner_txt
+                    verbe_stat = "nié" if outer_is_neg else "affirmé"
                     projections.append(ProjectionVerite(
                         cible_fid=fid_in,
-                        proposition=inner_txt,
-                        verdict_reel=0,  # NIER est (0|0) + EMPECHER est (-|0) => TOUJOURS INDETERMINE dans le réel !
+                        proposition=prop_full,
+                        verdict_reel=0,  # NIER/AFFIRMER est (0|0) => TOUJOURS encapsulé dans Source, jamais fait nu !
                         verdict_source=val_in_src,
                         source=ag_outer,
                         justification=(
-                            f"Karttunen : NIER/AFFIRMER (0|0) encapsule dans Source={ag_outer}, "
-                            f"et {mid_prim} ({TABLE_KARTTUNEN[mid_sig][:2]}) nié projette {reason_k} (0)."
+                            f"Karttunen : NIER/AFFIRMER (0|0) encapsule uniquement dans Source={ag_outer}, "
+                            f"et {mid_prim} ({TABLE_KARTTUNEN[mid_sig][:2]}) {verbe_stat} ne suffit pas à établir un fait indépendant ({reason_k})."
                         ),
                     ))
                     continue

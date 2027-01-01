@@ -311,10 +311,38 @@ class MoteurRaisonnement2D:
         resolved_ech = ech or f1.echelle
         trace.append(f"2. Sonde .mmap : hit #1 = {f1.concept} ({f1.echelle}, score={top1['score']}, B={top1['strength_B']}, termes={top1['matched_terms']})")
 
-        # 3. Croisement Horizontal Dynamique A <-> B si comparaison et 2 fiches distinctes accrochent !
+        # 3. Croisement Horizontal Dynamique A <-> B si comparaison explicite ("différence entre A et B")
         fiches_actives = [f1]
         mode_croisement = False
-        if ana["is_compare"] and len(hits) >= 2:
+        if ana["is_compare"]:
+            # Sonder séparément A et B pour éviter qu'un seul gros prompt fusionné n'attire un faux voisin phonétique ("virus" -> "vers" !)
+            m_ab = re.search(r"(?:entre|rapport\s+[àa])\s+(.+?)\s+(?:et|vs\.?|versus|ou)\s+(.+?)(?:[?.!,]|$)", question, re.IGNORECASE)
+            if m_ab:
+                sa_txt = re.sub(r"^(?:un|une|le|la|les|l'|des|du|d')\s+", "", m_ab.group(1).strip(), flags=re.I).strip()
+                sb_txt = re.sub(r"^(?:un|une|le|la|les|l'|des|du|d')\s+", "", m_ab.group(2).strip(), flags=re.I).strip()
+                if sa_txt and sb_txt:
+                    def _pick_best_side(side_txt: str) -> Optional[FicheConcept2D]:
+                        sn = norm_ascii(side_txt)
+                        cands_s = self.substrat.sonder_top_k(side_txt, echelle_hint=None, top_k=6, seuil=0.45)
+                        # Prioriser un titre exact ou quasi-exact (ex. "Virus" plutôt que "Vers" !)
+                        for h in cands_s:
+                            cn = norm_ascii(h["fiche"].concept)
+                            if cn == sn or cn == sn.rstrip("s") or sn == cn.rstrip("s") or cn.startswith(sn + " ("):
+                                return h["fiche"]
+                        for h in cands_s:
+                            if sn in norm_ascii(h["fiche"].concept):
+                                return h["fiche"]
+                        return cands_s[0]["fiche"] if cands_s else None
+
+                    fa_s = _pick_best_side(sa_txt)
+                    fb_s = _pick_best_side(sb_txt)
+                    if fa_s is not None and fb_s is not None and fa_s.fiche_id != fb_s.fiche_id:
+                        f1 = fa_s
+                        fiches_actives = [fa_s, fb_s]
+                        mode_croisement = True
+                        trace.append(f"3. Croisement Horizontal 2D séparé : {fa_s.concept} <-> {fb_s.concept}")
+
+        if ana["is_compare"] and not mode_croisement and len(hits) >= 2:
             top2 = hits[1]
             f2: FicheConcept2D = top2["fiche"]
             # Deux concepts vraiment distincts qui ont chacun accroché lexicalement dans la question
