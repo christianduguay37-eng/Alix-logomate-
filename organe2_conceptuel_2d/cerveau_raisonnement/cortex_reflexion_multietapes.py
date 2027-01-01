@@ -377,14 +377,10 @@ class CortexReflexionMultiEtapes:
                 return None
             if any(nn == norm_ascii(c) for c in cands):
                 return None
-            # Si le nœud est issu de ConceptNet anglais, exiger qu'il soit traduit dans _EN_TO_FR ou porte un accent/mot FR clair
-            if nn not in _EN_TO_FR:
-                if re.search(r"(?:al|ty|tion|ment|ing|ness|ous|ive|ble|ed|er)$", nn) and not re.search(r"[éèêëàâîïôùûç]", node or ""):
-                    return None
-                if _est_anglais_majoritaire(node or "") or re.search(r"\b(?:to|of|in|for|the|a|an|you|your|be|get|feel|make|have|not|personal|organizational)\b", nn):
-                    return None
-            h = humaniser_terme(node)
-            return h
+            # Exiger soit une traduction FR connue (_EN_TO_FR), soit un vrai terme français accentué (zéro bruit EN ConceptNet type 'factors'/'like')
+            if nn not in _EN_TO_FR and not re.search(r"[éèêëàâîïôùûçœ]", node or "", re.I):
+                return None
+            return humaniser_terme(node)
 
         for term in cands[:6]:
             if len(causes_out) < 2:
