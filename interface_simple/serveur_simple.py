@@ -123,6 +123,7 @@ class AlixSimpleBackend:
                 "fiche_id": fid,
                 "concept": conc,
                 "double_stric": ds,
+                "reflexion_multietapes": rep.get("reflexion_multietapes"),
                 "evaluation": ev,
             }
 

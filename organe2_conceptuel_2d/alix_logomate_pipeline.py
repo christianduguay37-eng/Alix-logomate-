@@ -63,7 +63,7 @@ from mmap_conceptuel_2d import SubstratConceptuelMmap
 from moteur_agentif_th117 import MoteurAgentifTH117
 from moteur_analyse_discours_0token import AnalyseurDiscours0Token
 from isa_v3 import CortexISAV3
-from cerveau_raisonnement import PontRaisonnementAutonome
+from cerveau_raisonnement import CortexReflexionMultiEtapes, PontRaisonnementAutonome
 from cerveau_raisonnement.prose_raisonnement_0token import (
     epurer_prose_naturelle,
     rediger_croisement_prose,
@@ -312,6 +312,10 @@ class AlixLogomatePipeline:
         self.analyseur_discours = AnalyseurDiscours0Token()
         self.cortex_isa_v3 = CortexISAV3(ledger_path=self.substrat_2d.store_dir / "isa_v3_patches.jsonl")
         self.pont_raisonnement = PontRaisonnementAutonome(substrat_2d=self.substrat_2d)
+        self.cortex_reflexion = CortexReflexionMultiEtapes(
+            substrat_2d=self.substrat_2d,
+            pont_raisonnement=self.pont_raisonnement,
+        )
         # Moteur Délibératif Double STRIC (V1..V5, O4≻O3≻O2≻O1≻O5, 85 Skills VERALUME, Évaluateur Anti-Récidive sur C:)
         self.moteur_double_stric = MoteurDoubleSTRIC(
             substrat_2d=self.substrat_2d,
@@ -1346,11 +1350,44 @@ class AlixLogomatePipeline:
                 signe = 1
             else:
                 f0 = chaine_2d.fiches_actives[0]
-                faits = [f"{f0.concept} ({f0.echelle}) : {f0.vertical.to_text()}"]
-                if f0.horizontal:
-                    faits.append(" ; ".join(h.to_text(f0.concept) for h in f0.horizontal[:2]))
-                synth = rediger_fiche_2d_prose(f0)
+                ref_trace: Optional[Dict[str, Any]] = None
+                res_ref = self.cortex_reflexion.reflechir_en_prose(
+                    raw_q,
+                    chaine_2d=chaine_2d,
+                    identite=self.identite,
+                    etat_interne=self.etat_interne,
+                )
+                if res_ref is not None:
+                    synth = res_ref.prose_finale
+                    ref_trace = res_ref.to_trace_dict()
+                    if res_ref.fiche_centrale is not None and res_ref.fiche_centrale is not f0:
+                        f0 = res_ref.fiche_centrale
+                        chaine_2d.fiches_actives = [f0] + [fx for fx in chaine_2d.fiches_actives if fx is not f0]
+                    faits = [f"Réflexion multi-étapes ({res_ref.angle}) : {', '.join(res_ref.titres_croises[:3])}"]
+                    org_2f = "Substrat_Conceptuel_2D_Mmap/Reflexion_MultiEtapes"
+                else:
+                    faits = [f"{f0.concept} ({f0.echelle}) : {f0.vertical.to_text()}"]
+                    if f0.horizontal:
+                        faits.append(" ; ".join(h.to_text(f0.concept) for h in f0.horizontal[:2]))
+                    synth = rediger_fiche_2d_prose(f0)
+                    org_2f = "Substrat_Conceptuel_2D_Mmap"
                 signe = 1
+                det_2f: Dict[str, Any] = {"chaine_2d": chaine_2d}
+                if ref_trace is not None:
+                    det_2f["reflexion_multietapes"] = ref_trace
+                return PreuveAmont(
+                    question_brute=raw_q,
+                    question_normalisee=q_norm,
+                    registre_qc=registre,
+                    organe_source=org_2f,
+                    statut=chaine_2d.verdict,
+                    signe_logique=signe,
+                    synthese_niveau0=synth,
+                    faits_prouves=faits,
+                    alertes_lucifer=alertes_in,
+                    elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                    details=det_2f,
+                )
             return PreuveAmont(
                 question_brute=raw_q,
                 question_normalisee=q_norm,
@@ -1734,6 +1771,7 @@ class AlixLogomatePipeline:
             "meta_bouche": meta_bouche,
             "preuve": preuve,
             "double_stric": trace_stric,
+            "reflexion_multietapes": (preuve.details.get("reflexion_multietapes") if isinstance(preuve.details, dict) else None),
             "evaluation_reponse": trace_stric["evaluation_100"],
             "etat_interne": (self.etat_interne.resume_compact() if self.etat_interne is not None else None),
             "initiative_proposee": (pulse_etat.get("initiative_proposee") if pulse_etat is not None else None),

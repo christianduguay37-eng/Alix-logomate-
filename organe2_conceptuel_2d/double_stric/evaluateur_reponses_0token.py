@@ -48,6 +48,13 @@ _STOP_EVAL = frozenset({
     "lien", "entre", "rapport", "estce", "cest", "vrai", "faux", "peut", "faire", "avoir",
     "trouve", "particularite", "usage", "usages", "role", "ville", "fleuve", "lac", "desert",
     "detroit", "fosse", "roman", "oeuvre", "plante", "courant", "route", "code", "ligue",
+    "mauvais", "mauvaise", "mauvaises", "bon", "bonne", "bons", "bonnes", "bien", "mal",
+    "effet", "effets", "consequence", "consequences", "impact", "impacts", "cause", "causes",
+    "raison", "raisons", "origine", "origines", "fonctionne", "marche", "produit", "marchent",
+    "augmente", "augmenter", "diminue", "diminuer", "baisse", "monte", "change", "devient",
+    "dangereux", "dangereuse", "nocif", "utile", "inutile", "important", "importante", "grave",
+    "grand", "grande", "petit", "petite", "meilleur", "meilleure", "pire", "difficile", "facile",
+    "risque", "risques", "limite", "limites", "piege", "pieges", "exemple", "exemples",
     "the", "and", "for", "that", "with", "this", "from", "are", "was", "what", "which", "how",
 })
 
@@ -297,6 +304,7 @@ class EvaluateurReponses0Token:
         rarest_in_title = bool(rarest_tok and (rarest_tok in conc_n or (len(rarest_tok) >= 5 and rarest_tok[:5] in conc_n)))
         rarest_in_body = bool(rarest_tok and (rarest_tok in rep_n or (len(rarest_tok) >= 5 and rarest_tok[:5] in rep_n)))
 
+        is_multi_reflexion = "REFLEXION_MULTIETAPES" in org
         is_special_engine = any(
             k in org
             for k in (
@@ -316,6 +324,8 @@ class EvaluateurReponses0Token:
             score_focus = 20
         elif is_special_engine:
             score_focus = 24 if len(rep_txt) >= 25 else 16
+        elif is_multi_reflexion and rarest_in_body:
+            score_focus = max(22, int(round(25 * focus_ratio)))
         else:
             score_focus = int(round(25 * focus_ratio))
             # Pénalité nette si le substrat 2D a ramené un concept large/homonyme qui rate le mot focal le plus rare !

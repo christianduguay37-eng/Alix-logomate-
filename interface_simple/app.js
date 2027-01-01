@@ -75,10 +75,20 @@ function appendUserMessage(text) {
 function buildDetailsText(data) {
   const ds = data.double_stric || {};
   const ev = data.evaluation || {};
+  const rm = data.reflexion_multietapes || null;
   const lines = [
     `Organe         : ${data.organe} (${data.statut})`,
     `Latence totale : ${data.elapsed_ms} ms | Tokens : ${data.tokens_amont}`,
   ];
+  if (rm) {
+    lines.push(
+      `Réflexion      : ${rm.angle} | Focus=${rm.focus} (${rm.nb_sources_croisees} sources croisées en ${rm.elapsed_ms} ms)`,
+      `Moteurs actifs : ${(rm.moteurs_mobilises || []).join(", ")}`
+    );
+    if (rm.titres_croises && rm.titres_croises.length) {
+      lines.push(`Savoirs croisés: ${rm.titres_croises.join(" · ")}`);
+    }
+  }
   if (ds.passes !== undefined) {
     lines.push(
       `Double STRIC   : ${ds.passes} passe(s) | Recyclé : ${ds.recycle ? "oui (" + ds.motif_recyclage + ")" : "non"}`,

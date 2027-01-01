@@ -238,7 +238,10 @@ class MoteurDoubleSTRIC:
                 if cn in excluded_concepts:
                     continue
                 body_n = norm_ascii(f.vertical.all_text())
-                if re.search(r"(?:may refer to|peut designer|homonymie|disambiguation)", body_n[:180]):
+                if re.search(
+                    r"(?:may refer to|peut designer|homonymie|disambiguation|roman de la serie|compagnie de nouveau cirque|est un film|est un roman)",
+                    body_n[:220],
+                ) or "homonymie" in cn:
                     continue
                 in_title = bool(rarest and (rarest in cn or (len(rarest) >= 5 and rarest[:5] in cn)))
                 in_body = bool(rarest and (rarest in body_n or (len(rarest) >= 5 and rarest[:5] in body_n)))
@@ -355,7 +358,7 @@ class MoteurDoubleSTRIC:
             elif eval_1.classe_erreur == "ERR_HALLUCINATION_NON_ANCREE":
                 motif_recyclage = "O4_IMMUNITE_ENTITE_FICTIVE"
                 zt = typer_abstention_zero(question, "ABSTENTION", organe_cur, focus_toks)
-                rep_cur = f"Abstention souveraine (0 invention) : {zt['diagnostic'] if zt else 'aucune preuve ancrée.'}"
+                rep_cur = zt["diagnostic"] if zt else "Je n'ai aucune source vérifiée là-dessus — je préfère ne pas inventer."
                 statut_cur = "ABSTENTION"
                 signe_cur = 0
                 organe_cur = "Double_STRIC/O4_Abstention"

@@ -224,13 +224,54 @@ def main() -> int:
                 len(fuites) == 0,
                 f"fuites={fuites}",
             )
-            # Vérification supplémentaire sur une fiche Wikipédia réelle (ex. Photosynthèse ou Gravité) -> 100 % prose propre
-            t_wiki = pipe.repondre("Explique la gravité")
+            # Vérification supplémentaire sur la réflexion multi-étapes (gravité -> parle de GRAVITATION, jamais 'Les saisons' !)
+            t_wiki = pipe.repondre("Explique la gravite")
             fuites_w = [m for m in mots_interdits if m in t_wiki["reponse"].lower()]
+            rm_g = t_wiki.get("reflexion_multietapes") or {}
             check(
-                "ProsePure2: Explication d'une notion (gravité) 100 % prose naturelle sans tag corpus",
-                len(fuites_w) == 0 and len(t_wiki["reponse"]) > 40,
-                f"fuites={fuites_w} rep={t_wiki['reponse'][:140]}",
+                "MultiEtape1: 'Explique la gravite' -> parle de gravitation/gravité (0 'saisons' hors-sujet, 0 tag corpus)",
+                len(fuites_w) == 0
+                and ("gravit" in t_wiki["reponse"].lower() or "attraction" in t_wiki["reponse"].lower())
+                and not t_wiki["reponse"].lower().startswith("les saisons")
+                and int(rm_g.get("nb_sources_croisees", 0)) >= 2,
+                f"rm={rm_g} rep={t_wiki['reponse'][:160]}",
+            )
+            t_how = pipe.repondre("Comment fonctionne la photosynthèse ?")
+            rm_p = t_how.get("reflexion_multietapes") or {}
+            check(
+                "MultiEtape2: 'Comment fonctionne la photosynthèse ?' -> angle COMMENT_MECANISME + multi-moteurs + prose pure",
+                rm_p.get("angle") == "COMMENT_MECANISME"
+                and len(rm_p.get("moteurs_mobilises") or []) >= 2
+                and all(m not in t_how["reponse"].lower() for m in mots_interdits),
+                f"rm={rm_p} rep={t_how['reponse'][:150]}",
+            )
+            t_why = pipe.repondre("Pourquoi l'inflation augmente ?")
+            rm_w = t_why.get("reflexion_multietapes") or {}
+            check(
+                "MultiEtape3: 'Pourquoi l'inflation augmente ?' -> angle POURQUOI_CAUSE + prose pure",
+                rm_w.get("angle") == "POURQUOI_CAUSE"
+                and all(m not in t_why["reponse"].lower() for m in mots_interdits),
+                f"rm={rm_w} rep={t_why['reponse'][:150]}",
+            )
+            t_stress = pipe.repondre("Pourquoi le stress est mauvais ?")
+            rm_st = t_stress.get("reflexion_multietapes") or {}
+            check(
+                "MultiEtape4: 'Pourquoi le stress est mauvais ?' -> focus=stress (0 roman Nancy Drew !)",
+                "stress" in str(rm_st.get("focus") or "").lower()
+                and "alice" not in t_stress["reponse"].lower()
+                and "nancy drew" not in t_stress["reponse"].lower()
+                and "cirque" not in t_stress["reponse"].lower()
+                and all(m not in t_stress["reponse"].lower() for m in mots_interdits),
+                f"rm={rm_st} rep={t_stress['reponse'][:150]}",
+            )
+            t_som = pipe.repondre("Quels sont les effets du sommeil ?")
+            rm_so = t_som.get("reflexion_multietapes") or {}
+            check(
+                "MultiEtape5: 'Quels sont les effets du sommeil ?' -> angle EFFET_CONSEQUENCE + multi-moteurs",
+                rm_so.get("angle") == "EFFET_CONSEQUENCE"
+                and len(rm_so.get("moteurs_mobilises") or []) >= 3
+                and all(m not in t_som["reponse"].lower() for m in mots_interdits),
+                f"rm={rm_so} rep={t_som['reponse'][:150]}",
             )
         finally:
             pipe.close()
