@@ -88,7 +88,7 @@ class MemoireTravailConversation:
             return None
         raw = (question or "").strip()
         m = re.match(
-            r"^(?:et\s+)?(?:compare(?:r)?\s+(?:ca|ça|le|la)\s+(?:avec|a|à)|(?:et\s+)?par\s+rapport\s+(?:a|à)|quelle?\s+(?:est\s+la\s+)?diff[ée]rence\s+avec)\s+(.+?)\s*[?.!]*$",
+            r"^(?:et\s+)?(?:compare(?:r)?\s+(?:ca|ça|le|la)\s+(?:avec|a|à|au|aux)|(?:et\s+)?par\s+rapport\s+(?:a|à|au|aux)|quelle?\s+(?:est\s+la\s+)?diff[ée]rence\s+avec)\s+(.+?)\s*[?.!]*$",
             raw,
             re.I,
         )

@@ -81,13 +81,14 @@ _MORPHO_EXPANSIONS: Dict[str, Tuple[str, ...]] = {
 
 _RE_HOMONYM_OR_STUB = re.compile(
     r"(?:may\s+refer\s+to|peut\s+d[ée]signer|page\s+d'homonymie|\(homonymie\)|disambiguation|"
-    r"est\s+(?:un|une|le|la)\s+(?:[a-zà-ÿ-]+\s+){0,3}(?:film|album|roman|single|chanson|[ée]pisode|jeu\s+vid[ée]o|bande\s+dessin[ée]e|s[ée]rie\s+t[ée]l[ée]vis[ée]e|compagnie\s+de\s+(?:nouveau\s+)?cirque)|"
-    r"roman\s+de\s+la\s+s[ée]rie|sana\s+et\s+amel)",
+    r"est\s+(?:un|une|le|la)\s+(?:[a-zà-ÿ-]+\s+){0,3}(?:film|album|roman|single|chanson|[ée]pisode|jeu\s+vid[ée]o|bande\s+dessin[ée]e|s[ée]rie\s+t[ée]l[ée]vis[ée]e|compagnie\s+de\s+(?:nouveau\s+)?cirque|footballeur|joueur|chanteur|chanteuse|acteur|actrice|r[ée]alisateur|homme\s+politique|femme\s+politique)|"
+    r"roman\s+de\s+la\s+s[ée]rie|sana\s+et\s+amel|\bn[ée]e?\s+le\s+\d{1,2}\s+[a-zéû]+)",
     re.I,
 )
 
 _RE_ORPHAN_OPENING = re.compile(
-    r"^(?:cette\s+derni[èe]re|ce\s+dernier|ces\s+derniers|ces\s+derni[èe]res|il\s+s'agit|elle\s+est|il\s+est|ils\s+sont|elles\s+sont|cela\s+se|ceci\s+est)\b",
+    r"^(?:cette\s+derni[èe]re|ce\s+dernier|ces\s+derniers|ces\s+derni[èe]res|il\s+s'agit|elle\s+est|il\s+est|ils\s+sont|elles\s+sont|cela\s+se|ceci\s+est|"
+    r"cette\s+th[èe]se|cet\s+article|ce\s+m[ée]moire|ce\s+travail|ce\s+papier|dans\s+cette\s+th[èe]se|dans\s+cet\s+article|nous\s+[ée]tudions|nous\s+pr[ée]sentons)\b",
     re.I,
 )
 
@@ -300,8 +301,8 @@ class CortexReflexionMultiEtapes:
                     sc += 0.3
 
             # Pénaliser les articles ultra-spécialisés de recherche quand on a un concept général
-            if re.search(r"\b(?:etude\s+en\s+laboratoire|gradiometre|mousses\s+de\s+spin|anisotropic|noncommutative|cauchy\s+problem|solutions?\s+exactes?)\b", cn):
-                sc -= 2.8
+            if re.search(r"\b(?:etude\s+en\s+laboratoire|gradiometre|mousses\s+de\s+spin|anisotropic|noncommutative|cauchy\s+problem|solutions?\s+exactes?|theories?\s+alternatives?)\b", cn) or re.search(r"\b(?:cette\s+these|cet\s+article|ce\s+memoire|nous\s+etudions)\b", all_txt[:160]):
+                sc -= 3.2
 
             prev = candidats.get(fid)
             if prev is None or sc > prev[0]:
@@ -368,22 +369,27 @@ class CortexReflexionMultiEtapes:
         seen_c: Set[str] = set()
         seen_e: Set[str] = set()
 
+        from .prose_raisonnement_0token import _EN_TO_FR
+
         def _valide_noeud(node: str) -> Optional[str]:
             nn = norm_ascii(node or "").strip()
             if not nn or len(nn) < 3 or nn in _NOISY_CASCADE_NODES:
                 return None
             if any(nn == norm_ascii(c) for c in cands):
                 return None
+            # Si le nœud est issu de ConceptNet anglais, exiger qu'il soit traduit dans _EN_TO_FR ou porte un accent/mot FR clair
+            if nn not in _EN_TO_FR:
+                if re.search(r"(?:al|ty|tion|ment|ing|ness|ous|ive|ble|ed|er)$", nn) and not re.search(r"[éèêëàâîïôùûç]", node or ""):
+                    return None
+                if _est_anglais_majoritaire(node or "") or re.search(r"\b(?:to|of|in|for|the|a|an|you|your|be|get|feel|make|have|not|personal|organizational)\b", nn):
+                    return None
             h = humaniser_terme(node)
-            # N'accepter que des nœuds traduits en français propre (ou cognats courts FR/EN transparents)
-            if _est_anglais_majoritaire(h) or re.search(r"\b(?:to|of|in|for|the|a|an|you|your|be|get|feel|make|have|not)\b", h.lower()):
-                return None
             return h
 
         for term in cands[:6]:
             if len(causes_out) < 2:
                 try:
-                    for _rel, src, _exp in g.causes_de(term, limit=8):
+                    for _rel, src, _w, _exp in g.voisins_entrants(term, limit=10, causal_only=True):
                         h = _valide_noeud(src)
                         if h and norm_ascii(h) not in seen_c:
                             seen_c.add(norm_ascii(h))
@@ -394,7 +400,7 @@ class CortexReflexionMultiEtapes:
                     pass
             if len(effets_out) < 2:
                 try:
-                    for _rel, dst, _exp in g.effets_de(term, limit=8):
+                    for _rel, dst, _w, _exp in g.voisins_sortants(term, limit=10, causal_only=True):
                         h = _valide_noeud(dst)
                         if h and norm_ascii(h) not in seen_e:
                             seen_e.add(norm_ascii(h))
@@ -448,6 +454,9 @@ class CortexReflexionMultiEtapes:
                     - (0.4 * rank_idx)
                     - (0.25 * p_idx)
                 )
+                # Rejeter les phrases méta-académiques ("Cette thèse présente...", "Nous étudions...")
+                if _RE_ORPHAN_OPENING.match(p) and re.search(r"th[èe]se|article|m[ée]moire|[ée]tudions|pr[ée]sentons", p[:45], re.I):
+                    continue
                 # Éviter d'ouvrir la réponse par une anaphore orpheline ("Cette dernière...", "Ce dernier...")
                 if not deja_dit and _RE_ORPHAN_OPENING.match(p):
                     sc -= 3.5
@@ -472,7 +481,7 @@ class CortexReflexionMultiEtapes:
     ) -> str:
         """Étape 3C : repère un piège classique / idée reçue (M-) qui porte VRAIMENT sur le focus."""
         targets = list(dict.fromkeys(focus_toks[:3] + [norm_ascii(v).split()[0] for v in variantes[:2] if v]))
-        for _sc, fiche, _tier in fiches[:3]:
+        for _sc, fiche, _tier in fiches[:4]:
             for b in (getattr(fiche, "brules", None) or []):
                 bc = _clean_segment_fiche(b)
                 if not bc or len(bc) < 15:
