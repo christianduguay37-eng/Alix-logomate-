@@ -65,6 +65,7 @@ from moteur_analyse_discours_0token import AnalyseurDiscours0Token
 from isa_v3 import CortexISAV3
 from cerveau_raisonnement import PontRaisonnementAutonome
 from cerveau_raisonnement.prose_raisonnement_0token import (
+    epurer_prose_naturelle,
     rediger_croisement_prose,
     rediger_fiche_2d_prose,
     rediger_refutation_mneg_prose,
@@ -1493,7 +1494,7 @@ class AlixLogomatePipeline:
                         )
                         st_k = "WIKIPEDIA_FR_PARQUET" if "WIKI" in src_tag.upper() else ("CATHEDRALE_LOCALE" if "CATHEDRALE" in src_tag.upper() else "WEB_OUVERT")
                         self.meta_apprenant.enregistrer_resultat_strategie(st_k, succes_examen=meta_exam.passe)
-                    synth_new = f"{fiche.concept} ({fiche.echelle}) : {fiche.vertical.to_text()}."
+                    synth_new = rediger_fiche_2d_prose(fiche)
                     return PreuveAmont(
                         question_brute=raw_q,
                         question_normalisee=q_norm,
@@ -1529,7 +1530,7 @@ class AlixLogomatePipeline:
             statut="ABSTENTION",
             signe_logique=0,
             synthese_niveau0=(
-                f"Abstention souveraine (0 invention) : aucune preuve ancrée trouvée pour « {chaine_2d.requete_cherche or q_norm} »."
+                f"Je n'ai pas assez d'informations vérifiées sur « {chaine_2d.requete_cherche or q_norm} » pour te répondre sans inventer."
             ),
             requete_cherche=chaine_2d.requete_cherche,
             alertes_lucifer=alertes_in,
@@ -1653,7 +1654,11 @@ class AlixLogomatePipeline:
 
         # Clôture Délibérative Interne Double STRIC (V1..V4, O4≻O3≻O2, 85 Skills, Évaluateur & Recyclage réel V4->V2)
         res_stric = self.moteur_double_stric.deliberer_et_cloturer(question, preuve, reponse_cand)
-        reponse = res_stric.reponse_finale
+        reponse = epurer_prose_naturelle(
+            res_stric.reponse_finale,
+            question=question,
+            organe_source=res_stric.organe_final,
+        )
         preuve.statut = res_stric.statut_final
         preuve.organe_source = res_stric.organe_final
         preuve.signe_logique = res_stric.signe_final

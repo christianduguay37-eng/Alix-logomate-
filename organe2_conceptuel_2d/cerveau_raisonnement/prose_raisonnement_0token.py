@@ -634,7 +634,16 @@ def rediger_audit_m5_prose(aud: Any) -> str:
 # ==============================================================================
 
 _NOISY_HORIZ_PAT = re.compile(
-    r"\((?:HAL|DOAJ|arXiv|PubMed|Wiki|OpenAlex|Crossref|recherche\s+francophone)|^(?:souvent|parfois|toujours|g[eé]n[eé]ralement)$",
+    r"(?:HAL|DOAJ|arXiv|PubMed|Wiki|WIKIMEDIA|Wiktionnaire|OpenAlex|Crossref|Gutenberg|MIT\s+OCW|"
+    r"Encyclop[ée]die\s+Wikip|Cath[ée]drale|recherche\s+francophone|https?://|doi:|cartouche|fiche)|"
+    r"^(?:souvent|parfois|toujours|g[eé]n[eé]ralement)$",
+    re.IGNORECASE,
+)
+
+_NOISY_IND_PAT = re.compile(
+    r"(?:https?://|www\.|doi:|WIKIMEDIA_[A-Z0-9_]+|HAL\s+Sciences|Wikip[ée]dia\s+(?:FR|EN)|"
+    r"Wikipedia\s+(?:EN|FR)|DOAJ\b|arXiv\b|PubMed\b|OpenAlex\b|Crossref\b|Wiktionnaire\b|"
+    r"Project\s+Gutenberg|MIT\s+OpenCourseWare|Creative\s+Commons|CC\s+BY)",
     re.IGNORECASE,
 )
 
@@ -642,7 +651,11 @@ _NOISY_HORIZ_PAT = re.compile(
 def _clean_segment_fiche(s: str) -> str:
     txt = (s or "").strip()
     txt = re.sub(r"^(?:dimensions|d[eé]terminants|indicateurs)\s*=\s*", "", txt, flags=re.I).strip()
-    return txt.rstrip(" .;:")
+    # Retirer les balises de corpus/shards brutes qui traînent dans certains extraits importés
+    txt = re.sub(r"\s*\((?:WIKIMEDIA_[A-Z0-9_]+|HAL|DOAJ|arXiv|PubMed|OpenAlex|Wikip[ée]dia\s+(?:FR|EN))\)", "", txt, flags=re.I)
+    txt = re.sub(r"\s*·\s*https?://\S+", "", txt)
+    txt = re.sub(r"\s+https?://\S+", "", txt)
+    return txt.strip().rstrip(" .;:")
 
 
 def _est_phrase_complete(s: str) -> bool:
@@ -699,31 +712,34 @@ def rediger_fiche_2d_prose(fiche: Any) -> str:
                 phrases.append(f"Plus concrètement, cela repose sur {d0[0].lower() + d0[1:]}.")
 
     if inds:
-        i0 = inds[0]
-        blob = norm_ascii(" ".join(phrases))
-        if norm_ascii(i0) not in blob:
-            if _est_phrase_complete(i0) or re.match(
-                r"^(?:toujours|jamais|ne\s+jamais|v[eé]rifier|exiger|demander|distinguer|convertir|[eé]viter|tester|comparer|appliquer|rep[eé]rer|formuler|mesurer|remplacer|d[eé]plier|s[eé]parer|ramener|r[eé]sumer|tracer)\b",
-                i0,
-                re.I,
-            ):
-                phrases.append(f"En pratique : {i0[0].lower() + i0[1:]}.")
-            else:
-                phrases.append(f"En pratique, on le repère notamment par {i0[0].lower() + i0[1:]}.")
+        # Filtrer les simples balises de provenance (HAL, Wikipédia FR, URLs...) pour ne garder que de vrais repères concrets
+        inds_utiles = [x for x in inds if not _NOISY_IND_PAT.search(x) and len(x) >= 12]
+        if inds_utiles:
+            i0 = inds_utiles[0]
+            blob = norm_ascii(" ".join(phrases))
+            if norm_ascii(i0) not in blob:
+                if _est_phrase_complete(i0) or re.match(
+                    r"^(?:toujours|jamais|ne\s+jamais|v[eé]rifier|exiger|demander|distinguer|convertir|[eé]viter|tester|comparer|appliquer|rep[eé]rer|formuler|mesurer|remplacer|d[eé]plier|s[eé]parer|ramener|r[eé]sumer|tracer)\b",
+                    i0,
+                    re.I,
+                ):
+                    phrases.append(f"En pratique : {i0[0].lower() + i0[1:]}.")
+                else:
+                    phrases.append(f"En pratique, on le repère notamment par {i0[0].lower() + i0[1:]}.")
 
-    # Ajouter au plus 1 lien horizontal pertinent (en filtrant les faux tags HAL/DOAJ)
+    # Ajouter au plus 1 lien horizontal réellement conceptuel (jamais un nom de corpus/Wikipédia/shard)
     horiz = getattr(fiche, "horizontal", None) or []
     for lh in horiz:
         cib = str(getattr(lh, "cible", "") or "").strip()
         rel = norm_ascii(str(getattr(lh, "relation", "IMPLIQUE") or "IMPLIQUE")).replace(" ", "_")
         det = _clean_segment_fiche(str(getattr(lh, "detail", "") or ""))
-        if not cib or _NOISY_HORIZ_PAT.search(cib):
+        if not cib or _NOISY_HORIZ_PAT.search(cib) or (det and _NOISY_HORIZ_PAT.search(det)):
             continue
         if det and norm_ascii(det) not in norm_ascii(" ".join(phrases)):
-            phrases.append(f"Ce sujet est directement lié à « {cib} » : {det[0].lower() + det[1:]}.")
+            phrases.append(f"Cela rejoint directement {humaniser_terme(cib)} : {det[0].lower() + det[1:]}.")
         else:
             verbe = _VERBES_RELATION.get(rel, "est directement lié à")
-            phrases.append(f"Ce sujet {verbe} « {cib} ».")
+            phrases.append(f"Cela {verbe} {humaniser_terme(cib)}.")
         break
 
     return " ".join(phrases)
@@ -774,3 +790,68 @@ def rediger_croisement_prose(fa: Any, fb: Any) -> str:
         f"Voici ce qui distingue {ca} de {cb} : d'un côté, {ca} correspond à {_courte_desc(fa)}. "
         f"De l'autre côté, {cb} correspond à {_courte_desc(fb)}."
     )
+
+
+# ==============================================================================
+# 5. FILTRE FINAL D'HYGIÈNE PROSE NATURELLE (ZÉRO JARGON « FICHES / MMAP / SHARD »)
+# ==============================================================================
+
+_RE_QUESTION_TECH_EXPLICITE = re.compile(
+    r"\b(?:fiche|fiches|mmap|shard|substrat|skills?|comp[ée]tences\s+veralume|"
+    r"[ée]valuateur|double\s+stric|cycle\s+de\s+sommeil|variables?\s+internes?|cpc|"
+    r"combien\s+de\s+(?:connaissances|fiches|cartouches)|organes?\s+actifs?)\b",
+    re.I,
+)
+
+
+def epurer_prose_naturelle(texte: str, question: str = "", organe_source: str = "") -> str:
+    """Garantit qu'Alix utilise ses fiches en silence pour parler en prose naturelle (sans jargon interne).
+
+    Si l'utilisateur pose explicitement une question technique sur l'architecture (ex. « combien de fiches »,
+    « quels skills », « bilan de ton évaluateur »), la réponse technique est laissée intacte.
+    """
+    out = (texte or "").strip()
+    if not out:
+        return out
+    org_u = (organe_source or "").upper()
+    if _RE_QUESTION_TECH_EXPLICITE.search(question or "") or any(
+        k in org_u for k in ("REGISTRE_SKILLS", "EVALUATEUR", "SOMMEIL", "ACTION_PC", "AGENTIF", "COMPETENCE_OPERATIONNELLE")
+    ):
+        return out
+
+    # 1. Couper toute phrase parasite de source corpus/encyclopédie ("Ce sujet est directement lié à « Encyclopédie Wikipédia FR »...")
+    out = re.sub(
+        r"\s*(?:Ce\s+sujet\s+est\s+directement\s+li[ée]\s+[àa]|Cela\s+rejoint\s+directement)\s+«?\s*(?:Encyclop[ée]die\s+Wikip[ée]dia|Wikip[ée]dia\s+(?:FR|EN)|Wiktionnaire|HAL\s+Sciences)[^.\n]*\.?",
+        "",
+        out,
+        flags=re.I,
+    )
+    out = re.sub(
+        r"\s*En\s+pratique,\s+on\s+le\s+rep[èe]re\s+notamment\s+par\s+(?:h?AL\s+Sciences|Wikip[ée]dia|Wikipedia|DOAJ|arXiv|PubMed|OpenAlex|Crossref)[^.\n]*\.?",
+        "",
+        out,
+        flags=re.I,
+    )
+    out = re.sub(r"\s*\((?:WIKIMEDIA_[A-Z0-9_]+|HAL|DOAJ|arXiv|PubMed|OpenAlex)\)", "", out, flags=re.I)
+
+    # 2. Remplacer les auto-références techniques résiduelles par un français humain naturel
+    remplacements = [
+        (r"\b(?:dans\s+|de\s+|à\s+travers\s+)?mes\s+[\d\s\u00a0.,]+(?:millions?\s+de\s+)?fiches(?:\s+(?:locales?|encyclop[ée]diques?))?(?:\s+`?\.mmap`?)?", "mes connaissances"),
+        (r"\b(?:de\s+|à\s+)ma\s+biblioth[èe]que\s+(?:encyclop[ée]dique\s+)?\([\d\s\u00a0.,]+fiches[^)]*\)", "mes connaissances générales"),
+        (r"\bm[ée]moire\s+`?\.mmap`?", "mémoire"),
+        (r"\bfiches?\s+`?\.mmap`?", "connaissances"),
+        (r"\ben\s+m[ée]moire\s+M-", "dans les idées reçues"),
+        (r"\bdans\s+mon\s+graphe\s+2D", "dans ce que je relie"),
+        (r"\bfiches?\s+(?:OR|SEUIL|2D|encyclop[ée]diques?|locales?)", "connaissances"),
+        (r"\b(?:une|la|ma|cette)\s+fiche\b", "ce savoir"),
+        (r"\bdes\s+fiches\b", "des connaissances"),
+        (r"\b(?:d'|de\s+)une\s+fiche\b", "de connaissances"),
+        (r"\b(?:le|du)\s+substrat(?:\s+2D)?\b", "ma mémoire"),
+    ]
+    for pat, repl in remplacements:
+        out = re.sub(pat, repl, out, flags=re.I)
+
+    # Nettoyer les doubles espaces / espaces avant virgule et point (préserve l'espace FR avant ? ! : ;)
+    out = re.sub(r"[ \t]{2,}", " ", out)
+    out = re.sub(r"\s+([.,])", r"\1", out)
+    return out.strip()

@@ -142,8 +142,8 @@ def main() -> int:
             )
             t3b = pipe.repondre("tu as choisi ce film au hasard ?")
             check(
-                "ReelT3b: aveu franc si tour précédent = Substrat 5M",
-                "AUTO_INSPECTION_FRANCHE" in t3b["organe_source"] and "5 millions" in t3b["reponse"],
+                "ReelT3b: aveu franc si tour précédent = Substrat 5M (sans parler de fiches)",
+                "AUTO_INSPECTION_FRANCHE" in t3b["organe_source"] and "réflexe de recherche encyclopédique" in t3b["reponse"].lower(),
                 f"org={t3b['organe_source']} rep={t3b['reponse'][:120]}",
             )
 
@@ -198,6 +198,39 @@ def main() -> int:
                 "NoReg3: Méta-commande 85 skills intacte",
                 "Registre_Skills" in t10["organe_source"] and "85" in t10["reponse"],
                 f"org={t10['organe_source']}",
+            )
+
+            # Vérification stricte : AUCUN jargon technique (« fiche », « .mmap », « WIKIMEDIA_ », « Encyclopédie Wikipédia ») dans la prose parlée !
+            mots_interdits = ("fiche", ".mmap", "wikimedia_", "encyclopédie wikipédia", "hal sciences", "graphe 2d", "mémoire m-")
+            reponses_parlees = [
+                ("T1 bonjour", t1["reponse"]),
+                ("T2 jaser", t2["reponse"]),
+                ("T3 hasard", t3["reponse"]),
+                ("T3b aveu", t3b["reponse"]),
+                ("T4 reflechir", t4["reponse"]),
+                ("T5 retenir", t5["reponse"]),
+                ("T6 memoire", t6["reponse"]),
+                ("T8 ADN", t8["reponse"]),
+                ("T9 entropie", t9["reponse"]),
+            ]
+            fuites = [
+                f"{lbl}:{m}"
+                for lbl, txt in reponses_parlees
+                for m in mots_interdits
+                if m in txt.lower()
+            ]
+            check(
+                "ProsePure1: ZÉRO mention de 'fiche/.mmap/WIKIMEDIA/HAL' dans toute la prose parlée",
+                len(fuites) == 0,
+                f"fuites={fuites}",
+            )
+            # Vérification supplémentaire sur une fiche Wikipédia réelle (ex. Photosynthèse ou Gravité) -> 100 % prose propre
+            t_wiki = pipe.repondre("Explique la gravité")
+            fuites_w = [m for m in mots_interdits if m in t_wiki["reponse"].lower()]
+            check(
+                "ProsePure2: Explication d'une notion (gravité) 100 % prose naturelle sans tag corpus",
+                len(fuites_w) == 0 and len(t_wiki["reponse"]) > 40,
+                f"fuites={fuites_w} rep={t_wiki['reponse'][:140]}",
             )
         finally:
             pipe.close()

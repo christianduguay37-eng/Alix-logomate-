@@ -215,7 +215,7 @@ def typer_abstention_zero(
     if fictifs:
         return {
             "zero_type": "ABST_NEANT",
-            "diagnostic": f"L'entité « {fictifs[0]} » n'est ancrée dans aucune source vérifiée de mes 5 millions de fiches.",
+            "diagnostic": f"Je ne retrouve « {fictifs[0]} » dans aucune de mes sources vérifiées — je préfère te le dire franchement plutôt que d'inventer.",
             "question_coupe": "",
         }
 
@@ -245,8 +245,8 @@ def typer_abstention_zero(
     cible = ", ".join(ft[:2]) if ft else "ce sujet"
     return {
         "zero_type": "ABST_COUVERTURE",
-        "diagnostic": f"Je n'ai pas encore de fiche assez solide sur « {cible} » pour affirmer sans inventer.",
-        "question_coupe": f"Veux-tu préciser le contexte de « {cible} » ou que je note cette lacune pour l'apprendre ?",
+        "diagnostic": f"Je n'ai pas encore assez d'éléments solides sur « {cible} » pour te répondre sans inventer.",
+        "question_coupe": f"Veux-tu préciser le contexte de « {cible} » ou que je garde ce sujet en tête pour l'approfondir ?",
     }
 
 

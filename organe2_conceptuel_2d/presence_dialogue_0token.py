@@ -155,7 +155,7 @@ class MemoireTravailConversation:
         ):
             if brules:
                 liste = " ; ".join(brules[:2])
-                rep = f"Le piège classique avec {suj}, c'est cette idée brûlée en mémoire M- : « {liste} ». Garde plutôt en tête que {dets[0] if dets else dims[0]}."
+                rep = f"Le piège classique avec {suj}, c'est de tomber dans cette idée reçue : « {liste} ». Garde plutôt en tête que {dets[0] if dets else dims[0]}."
                 return {"type": "SUIVI_PIEGE", "concept": suj, "reponse": rep}
 
         # 4. "Et pourquoi ça ?" / "va plus loin" / "approfondis" / "comment ça marche ?"
@@ -169,8 +169,13 @@ class MemoireTravailConversation:
             if inds:
                 parts.append(f"Ce qui permet de le mesurer ou le repérer : {inds[0]}.")
             if liens:
-                liens_txt = " | ".join(f"{h.relation.lower()} → {h.cible} ({h.detail.rstrip('.')})" for h in liens[:2])
-                parts.append(f"Liens actifs dans mon graphe 2D : {liens_txt}.")
+                liens_propres = [
+                    h for h in liens
+                    if not re.search(r"wikip|wikimedia|hal\b|doaj|arxiv|pubmed|openalex|cartouche|fiche", str(h.cible or ""), re.I)
+                ]
+                if liens_propres:
+                    liens_txt = " ; ".join(f"{h.cible} ({h.detail.rstrip('.')})" for h in liens_propres[:2])
+                    parts.append(f"Ça rejoint aussi de près : {liens_txt}.")
             if parts:
                 return {"type": "SUIVI_APPROFONDIR", "concept": suj, "reponse": " ".join(parts)}
 
@@ -270,10 +275,10 @@ class PresenceDialogueVivante:
             if pistes and cur >= 0.45:
                 extra_cur = f" J'ai même une piste ouverte sur « {pistes[0]['terme']} » qui pique ma curiosité si jamais ça te tente."
             rep = self._pick([
-                f"Allô Christian ! Ça va super bien {moment} — je suis {etat_clair}, mes {n_fiches_str} fiches locales répondent au quart de tour.{extra_cur} On jase de quoi ?",
+                f"Allô Christian ! Ça va super bien {moment} — je suis {etat_clair} et prête à répondre au quart de tour.{extra_cur} On jase de quoi ?",
                 f"Salut Christian ! Tout tourne rond sur ta machine {moment} : calme interne, zéro nuage, prête à travailler ou juste à jaser. Qu'est-ce qui t'occupe l'esprit ?",
-                f"Bonjour Christian ! Je suis là et {etat_clair} (phase {phase}). Dis-moi ce que tu as en tête — question, calcul, idée, ou même une retouche à ma salle.",
-                f"Hey Christian ! En pleine forme {moment} : mémoire `.mmap` bien chaude et esprit vif.{extra_cur} Par où tu veux qu'on commence ?",
+                f"Bonjour Christian ! Je suis là et {etat_clair}. Dis-moi ce que tu as en tête — question, idée, calcul ou simple discussion.",
+                f"Hey Christian ! En pleine forme {moment} : l'esprit bien vif et prête à embarquer.{extra_cur} Par où tu veux qu'on commence ?",
             ])
             return {"type": "SALUTATION_VIVANTE", "reponse": rep}
 
@@ -317,7 +322,7 @@ class PresenceDialogueVivante:
             rep = self._pick([
                 "Je t'entends, Christian. Pas obligé de pousser la machine quand la batterie est basse : prends le temps de souffler, pis si tu veux juste déposer tes idées en vrac pour te vider la tête, je les garde au propre.",
                 "Journée lourde, ça arrive. On peut mettre les gros chantiers sur pause, ou découper juste une toute petite affaire facile pour alléger — c'est toi qui décides.",
-                "Correct, on ralentit le rythme. Bois un verre d'eau, lâche l'écran si t'en as besoin : ma mémoire `.mmap` ne bouge pas, tout va rester exactement là quand tu reviendras.",
+                "Correct, on ralentit le rythme. Bois un verre d'eau, lâche l'écran si t'en as besoin : tout ce qu'on a construit reste exactement là quand tu reviendras.",
             ])
             return {"type": "ACCUEIL_FATIGUE", "reponse": rep}
 
