@@ -30,10 +30,19 @@ _STOP_FOLLOWUP = frozenset({
     "que", "qui", "quoi", "dont", "est", "sont", "etait", "ont", "avec", "sans", "pour", "par",
     "dans", "sur", "sous", "ce", "cet", "cette", "ces", "son", "sa", "ses", "leur", "leurs",
     "il", "elle", "ils", "elles", "on", "nous", "vous", "je", "tu", "se", "ne", "pas", "plus",
-    "estce", "peut", "peuton", "texte", "passage", "article", "extrait", "discours", "selon",
+    "estce", "peut", "peuvent", "peuton", "faut", "fautil", "doit", "doivent", "faire", "etre",
+    "avoir", "rendre", "tout", "tous", "bien", "mal", "ainsi", "comme", "aussi", "tres", "vraiment",
+    "texte", "passage", "article", "extrait", "discours", "selon", "fichier", "dossier", "liste",
     "dapres", "apres", "vrai", "faux", "oui", "non", "the", "is", "are", "was", "were", "does",
     "did", "can", "has", "have", "that", "this", "from", "with", "about", "what", "when", "where",
 })
+
+_RE_DEMANDE_FICHIER_OU_PC = re.compile(
+    r"(?:[A-Za-z]:\\|\b[\w.-]+\.(?:md|txt|py|js|json|csv|tsv|xlsx|html|css|log|bat|xml|yaml|yml)\b|"
+    r"\b(?:le\s+fichier|les\s+fichiers|ce\s+fichier|le\s+dossier|dans\s+le\s+dossier|liste\s+les\s+fichiers|"
+    r"lis\s+le\s+fichier|diagnostic\s+(?:de\s+mon\s+|du\s+)?pc)\b)",
+    re.I,
+)
 
 _NON_TEXTE_LIBRE_PAT = re.compile(
     r"^(?:eco:|lean:|github:|smt:|stoich:|lmh:|def\s+|class\s+|import\s+|"
@@ -262,6 +271,9 @@ class CortexISAV3:
         """Répond naturellement aux questions de suivi portant sur `self.texte_actif` (sans capturer les sujets sans lien !)."""
         if not self.texte_actif:
             return None
+        # Ne JAMAIS capturer une commande fichier/PC ("Lis le fichier README.md et résume-le...") ni un dilemme philosophique ouvert !
+        if _RE_DEMANDE_FICHIER_OU_PC.search(q):
+            return None
         dec_q = self.m1.decoder(q)
         q_clean = dec_q.texte_normalise
         q_low = norm_ascii(q_clean)
@@ -365,9 +377,10 @@ class CortexISAV3:
         for tok in list(q_toks):
             q_toks_exp |= self.m3.classe_equivalence(tok, or_uniquement=True)
         overlap = q_toks_exp & t_toks
-
-        if not ref_explicite and not overlap:
-            # Question sans aucun lien avec le texte en mémoire -> laisser passer au substrat 1M !
+        # Exiger soit une référence explicite au texte, soit un vrai recouvrement lexical (au moins 1 mot >= 5 car. ou >= 2 mots)
+        overlap_significatif = [w for w in overlap if len(w) >= 5]
+        if not ref_explicite and not (len(overlap) >= 2 or len(overlap_significatif) >= 1):
+            # Question sans vrai lien avec le texte en mémoire -> laisser passer au reste d'Alix !
             return None
 
         # Si V2 a un puzzle structuré exact (comparaison, suivi d'état, transfert), en profiter

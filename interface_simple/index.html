@@ -40,8 +40,8 @@
         <!-- ZONE EXTENSION : ajoute tes raccourcis favoris ici -->
         <div class="quick-prompts">
           <button class="chip" data-prompt="Toi, de quoi aimerais-tu jaser ?">De quoi jaser ?</button>
-          <button class="chip" data-prompt="Es-tu capable de réfléchir ?">Es-tu capable de réfléchir ?</button>
-          <button class="chip" data-prompt="Montre-moi ta mémoire propre">Sa mémoire propre</button>
+          <button class="chip" data-prompt="Lis le fichier README.md et résume-le en 3 points">Agent : Résumer README.md</button>
+          <button class="chip" data-prompt="Fais un diagnostic complet de mon PC et d'Alix">Agent : Diagnostic PC</button>
           <button class="chip" data-prompt="Quel est le lien entre entropie et information ?">Lien entropie ↔ information</button>
         </div>
       </div>
@@ -74,6 +74,15 @@
       <button id="btn-close-drawer" class="btn-ghost" title="Fermer">✕</button>
     </div>
     <div class="drawer-body">
+      <section class="drawer-sec">
+        <h3>Gardien Agentique TH117</h3>
+        <div class="th117-row">
+          <span id="th117-badge" class="pill good">TH117 ACTIF</span>
+          <button id="btn-toggle-th117" class="btn-ghost" title="Couper ou réarmer le loquet volitif TH117">Couper TH117</button>
+        </div>
+        <p class="id-meta">Lecture locale autonome · Toute écriture ou exécution exige ton clic Approuver · Journal SHA-256 chaîné.</p>
+      </section>
+
       <section class="drawer-sec">
         <h3>Qui est Alix &amp; État interne</h3>
         <div id="id-etat-pills" class="id-pills"></div>

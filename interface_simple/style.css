@@ -459,3 +459,88 @@ html, body {
   padding: 0 3px;
 }
 .id-del:hover { color: var(--err); }
+
+/* Forme Agentique : suivi d'étapes + carte d'approbation TH117 */
+.agent-steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+.agent-step-pill {
+  background: var(--surface-2);
+  border: 1px solid rgba(63, 191, 127, 0.35);
+  color: var(--ok);
+  border-radius: 999px;
+  padding: 2px 9px;
+  font-family: var(--mono);
+  font-size: 11px;
+}
+.agent-step-pill.warn {
+  border-color: rgba(229, 169, 60, 0.5);
+  color: var(--warn);
+}
+.agent-step-pill.err {
+  border-color: rgba(224, 93, 93, 0.5);
+  color: var(--err);
+}
+
+.th117-card {
+  margin-top: 10px;
+  padding: 12px 14px;
+  background: var(--surface-2);
+  border: 1px solid var(--accent);
+  border-radius: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.th117-card-head {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--accent);
+}
+.th117-card-preview {
+  font-family: var(--mono);
+  font-size: 11.5px;
+  color: var(--muted);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 7px 9px;
+  white-space: pre-wrap;
+  max-height: 120px;
+  overflow-y: auto;
+}
+.th117-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+}
+.btn-approve {
+  background: var(--ok);
+  color: #0b1410;
+  border: none;
+  border-radius: 8px;
+  padding: 7px 13px;
+  font-weight: 700;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.btn-reject {
+  background: transparent;
+  color: var(--err);
+  border: 1px solid rgba(224, 93, 93, 0.55);
+  border-radius: 8px;
+  padding: 6px 12px;
+  font-weight: 600;
+  font-size: 12.5px;
+  cursor: pointer;
+}
+.th117-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}

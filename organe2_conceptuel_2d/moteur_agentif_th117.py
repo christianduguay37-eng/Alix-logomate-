@@ -25,6 +25,7 @@ et son journal SHA-256 chaîné, et s'arrête instantanément si l'interrupteur 
 from __future__ import annotations
 
 import ast
+import hashlib
 import pathlib
 import re
 import time
@@ -32,10 +33,13 @@ from dataclasses import dataclass, field
 from typing import Any, Dict, List, Optional
 
 from alix_2d_schema import norm_ascii
-from executeur_outils_pc import ExecuteurOutilsPC
+from executeur_outils_pc import DEFAULT_DOCS_DIR, ExecuteurOutilsPC
+
+_DEFAULT_WORKSPACE = pathlib.Path(__file__).resolve().parent.parent
 
 
 _RE_PATH_WIN = re.compile(r"([A-Za-z]:\\[^\n\r\"<>|?*]+|[A-Za-z]:/[^\n\r\"<>|?*]+)")
+_RE_FILENAME = re.compile(r"\b([A-Za-z0-9_.-]+\.(?:md|txt|py|js|json|csv|tsv|html|css|log|yaml|yml))\b")
 _SECRET_RE = re.compile(r"""(?:api[_-]?key|secret|password|token)\s*=\s*["'][A-Za-z0-9_\-]{12,}["']""", re.I)
 
 _RE_MISSION_CSV = re.compile(
@@ -51,7 +55,31 @@ _RE_MISSION_PROJET = re.compile(
     re.I,
 )
 _RE_MISSION_SANTE = re.compile(
-    r"\b(audit\s+complet|bilan\s+complet|diagnostic\s+complet)\b.{0,35}\b(pc|machine|systeme|alix)\b",
+    r"\b(?:audit\s+complet|bilan\s+complet|diagnostic(?:\s+complet)?|verifie\s+(?:mon\s+)?pc|sante\s+(?:de\s+mon\s+|du\s+)?pc)\b.{0,35}\b(?:pc|machine|systeme|alix|ordinateur)?\b",
+    re.I,
+)
+_RE_MISSION_LIST_DIR = re.compile(
+    r"\b(?:liste|lister|affiche|montre|explore|contenu\s+du\s+dossier|qu'est[- ]ce\s+qu'il\s+y\s+a\s+dans)\b.{0,40}\b(?:fichiers?|dossier|repertoire|r[ée]pertoire|[A-Za-z]:\\)",
+    re.I,
+)
+_RE_MISSION_READ_FILE = re.compile(
+    r"\b(?:lis|lire|ouvre|affiche|resume|r[ée]sume|inspecte|examine)\b.{0,45}\b(?:fichier|[A-Za-z0-9_.-]+\.(?:md|txt|py|js|json|csv|html|css|log|yaml)|[A-Za-z]:\\)",
+    re.I,
+)
+_RE_MISSION_FIND_FILE = re.compile(
+    r"\b(?:cherche|trouve|localise|recherche)\b.{0,35}\b(?:le\s+fichier|les\s+fichiers|fichier|[A-Za-z0-9_*.-]+\.(?:md|txt|py|js|json|csv|html|css))\b",
+    re.I,
+)
+_RE_MISSION_WRITE_DOC = re.compile(
+    r"^(?:[ée]cris|ecris|cr[ée]e|cree|sauvegarde|enregistre)\s+(?:un\s+(?:fichier|document|r[ée]sum[ée]|note)\s+)?(?:dans\s+|nomm[ée]\s+|le\s+fichier\s+)?[\"«]?([A-Za-z0-9_.-]+\.(?:md|txt|csv|json))[\"»]?\s*(?:avec\s+le\s+contenu\s*|avec\s*|[:\-]\s*)(.+)$",
+    re.I | re.S,
+)
+_RE_MISSION_RUN_PY = re.compile(
+    r"\b(?:ex[ée]cute|execute|lance|fais\s+tourner)\b.{0,30}\b(?:script|fichier\s+python)?\s*([A-Za-z]:\\[^\n\r\"<>|?*]+\.py|[A-Za-z0-9_.-]+\.py)\b",
+    re.I,
+)
+_RE_MISSION_DESTRUCTIF = re.compile(
+    r"\b(?:supprime|efface\s+le\s+fichier|delete|rm\s+-rf|formate\s+le\s+disque|tue\s+le\s+processus|ex[ée]cute\s+(?:la\s+commande|dans\s+(?:cmd|powershell|shell)))\b",
     re.I,
 )
 
@@ -80,6 +108,7 @@ class MoteurAgentifTH117:
 
     def __init__(self, executeur_pc: ExecuteurOutilsPC):
         self.exec_pc = executeur_pc
+        self._actions_en_attente: Dict[str, Dict[str, Any]] = {}
 
     def _verifier_th117(self, op: str, cible: str) -> Optional[str]:
         if self.exec_pc.immunite is not None:
@@ -87,6 +116,56 @@ class MoteurAgentifTH117:
             if not ok:
                 return motif
         return None
+
+    def lister_actions_en_attente(self) -> List[Dict[str, Any]]:
+        return [
+            {k: v for k, v in act.items() if k != "spec"}
+            for act in self._actions_en_attente.values()
+        ]
+
+    def _enregistrer_action_attente(self, op: str, target: str, resume_action: str, spec: Dict[str, Any], apercu: str = "") -> Dict[str, Any]:
+        aid = "TH117_" + hashlib.sha1(f"{time.time()}|{op}|{target}".encode("utf-8")).hexdigest()[:10].upper()
+        item = {
+            "action_id": aid,
+            "op": op,
+            "target": target,
+            "resume": resume_action,
+            "apercu": apercu[:420],
+            "ts": round(time.time(), 2),
+            "spec": dict(spec),
+        }
+        self._actions_en_attente[aid] = item
+        return {k: v for k, v in item.items() if k != "spec"}
+
+    def decider_action_en_attente(self, action_id: str, approuve: bool) -> Dict[str, Any]:
+        """Exécute (si approuvé) ou refuse (si décliné) une action PC sensible sous verrou TH117 + SHA-256."""
+        aid = (action_id or "").strip()
+        item = self._actions_en_attente.pop(aid, None)
+        if item is None:
+            return {"ok": False, "statut": "INTROUVABLE", "message": "Cette demande d'approbation n'est plus en attente."}
+        spec = item["spec"]
+        res = self.exec_pc.executer(spec, confirm_fn=(lambda _op, _spec: bool(approuve)))
+        if approuve and res.ok:
+            return {
+                "ok": True,
+                "statut": "EXECUTE",
+                "message": f"Action approuvée et exécutée sous TH117 : {res.resume}",
+                "sha256_journal": res.entry_hash,
+                "details": res.details,
+            }
+        if not approuve:
+            return {
+                "ok": True,
+                "statut": "REFUSE_HUMAIN",
+                "message": f"Action annulée comme demandé (consigné dans le journal SHA-256).",
+                "sha256_journal": res.entry_hash,
+            }
+        return {
+            "ok": False,
+            "statut": res.statut,
+            "message": f"Exécution refusée ou échouée : {res.resume}",
+            "sha256_journal": res.entry_hash,
+        }
 
     # ------------------------------------------------------------------
     # MISSION 1 : AUDIT MULTI-ÉTAPES DOSSIER CSV / FINANCES
@@ -355,6 +434,201 @@ class MoteurAgentifTH117:
         )
 
     # ------------------------------------------------------------------
+    # MISSION 5 : EXPLORER UN DOSSIER LOCAL (`list_dir` TH117)
+    # ------------------------------------------------------------------
+
+    def mission_lister_dossier(self, dossier: str) -> RapportMissionAgentive:
+        t0 = time.perf_counter()
+        etapes: List[EtapeMission] = []
+        r_ls = self.exec_pc.executer({"op": "list_dir", "target": dossier})
+        etapes.append(EtapeMission(1, "list_dir", r_ls.statut, dossier, r_ls.elapsed_ms))
+        dt = round((time.perf_counter() - t0) * 1000.0, 2)
+        if not r_ls.ok:
+            return RapportMissionAgentive(
+                mission="LISTER_DOSSIER",
+                statut="BLOQUE_TH117" if "TH117" in r_ls.statut or "TH117" in r_ls.resume else "ERREUR",
+                etapes=etapes,
+                synthese=r_ls.resume,
+                elapsed_ms=dt,
+            )
+        return RapportMissionAgentive(
+            mission="LISTER_DOSSIER",
+            statut="OK",
+            etapes=etapes,
+            synthese=r_ls.resume,
+            elapsed_ms=dt,
+            details={"etapes": [e.__dict__ for e in etapes], "dossier": dossier, "list_dir": r_ls.details},
+        )
+
+    # ------------------------------------------------------------------
+    # MISSION 6 : CHERCHER UN FICHIER (`find_file` TH117)
+    # ------------------------------------------------------------------
+
+    def mission_chercher_fichier(self, motif: str, racine: Optional[str] = None) -> RapportMissionAgentive:
+        t0 = time.perf_counter()
+        base = racine or str(_DEFAULT_WORKSPACE)
+        etapes: List[EtapeMission] = []
+        r_f = self.exec_pc.executer({"op": "find_file", "target": base, "pattern": motif})
+        etapes.append(EtapeMission(1, "find_file", r_f.statut, f"{motif} dans {base}", r_f.elapsed_ms))
+        dt = round((time.perf_counter() - t0) * 1000.0, 2)
+        if not r_f.ok:
+            return RapportMissionAgentive(
+                mission="CHERCHER_FICHIER",
+                statut="BLOQUE_TH117" if "TH117" in r_f.statut else "ERREUR",
+                etapes=etapes,
+                synthese=r_f.resume,
+                elapsed_ms=dt,
+            )
+        return RapportMissionAgentive(
+            mission="CHERCHER_FICHIER",
+            statut="OK",
+            etapes=etapes,
+            synthese=r_f.resume,
+            elapsed_ms=dt,
+            details={"etapes": [e.__dict__ for e in etapes], "pattern": motif, "racine": base},
+        )
+
+    # ------------------------------------------------------------------
+    # MISSION 7 : MULTI-ÉTAPES LIRE + RÉSUMER UN FICHIER EN N POINTS (TH117)
+    # ------------------------------------------------------------------
+
+    def mission_lire_et_resumer_fichier(self, cible: str, nb_points: Optional[int] = None) -> RapportMissionAgentive:
+        t0 = time.perf_counter()
+        etapes: List[EtapeMission] = []
+        p_cible = pathlib.Path(cible)
+
+        # Étape 1 : Résoudre le chemin réel (direct, workspace C:\Alix\alix-logomate, documents_alix, ou find_file TH117)
+        resolved: Optional[pathlib.Path] = None
+        if p_cible.is_absolute() and p_cible.exists():
+            resolved = p_cible
+            etapes.append(EtapeMission(1, "resolve_path", "OK", str(resolved)))
+        else:
+            for base_cand in (_DEFAULT_WORKSPACE, DEFAULT_DOCS_DIR, _DEFAULT_WORKSPACE / "interface_simple", _DEFAULT_WORKSPACE / "organe2_conceptuel_2d"):
+                cand = base_cand / cible
+                if cand.exists() and cand.is_file():
+                    resolved = cand
+                    etapes.append(EtapeMission(1, "resolve_path", "OK", str(resolved)))
+                    break
+            if resolved is None:
+                r_find = self.exec_pc.executer({"op": "find_file", "target": str(_DEFAULT_WORKSPACE), "pattern": p_cible.name})
+                etapes.append(EtapeMission(1, "find_file", r_find.statut, p_cible.name, r_find.elapsed_ms))
+                matches = (r_find.details or {}).get("resultats") or []
+                if matches:
+                    first = matches[0]
+                    resolved = pathlib.Path(first["chemin"] if isinstance(first, dict) else str(first))
+
+        if resolved is None or not resolved.exists():
+            dt = round((time.perf_counter() - t0) * 1000.0, 2)
+            return RapportMissionAgentive(
+                mission="LIRE_FICHIER",
+                statut="ERREUR",
+                etapes=etapes,
+                synthese=f"Je n'ai pas trouvé le fichier « {cible} » dans ton espace de travail local.",
+                elapsed_ms=dt,
+                details={"etapes": [e.__dict__ for e in etapes]},
+            )
+
+        # Étape 2 : Lire le fichier sous contrôle TH117 + SHA-256
+        r_read = self.exec_pc.executer({"op": "read_file", "target": str(resolved), "max_lines": 180})
+        etapes.append(EtapeMission(2, "read_file", r_read.statut, resolved.name, r_read.elapsed_ms))
+        if not r_read.ok:
+            return RapportMissionAgentive(
+                mission="LIRE_FICHIER",
+                statut="BLOQUE_TH117" if "TH117" in r_read.statut or "TH117" in r_read.resume else "ERREUR",
+                etapes=etapes,
+                synthese=r_read.resume,
+                elapsed_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                details={"etapes": [e.__dict__ for e in etapes]},
+            )
+
+        # Étape 3 : Synthèse extractive en N points (0 token, fidèle au texte réel lu)
+        try:
+            raw_txt = resolved.read_text(encoding="utf-8", errors="replace")
+        except Exception:
+            raw_txt = r_read.resume
+
+        n_pts = nb_points or 3
+        points: List[str] = []
+        # Extraire d'abord les titres Markdown ou paragraphes substantiels (hors blocs de code et tableaux bruts)
+        in_code = False
+        for line in raw_txt.splitlines():
+            ls = line.strip()
+            if ls.startswith("```"):
+                in_code = not in_code
+                continue
+            if in_code or not ls or ls.startswith(("|", "---", "![", "<", "#!/")):
+                continue
+            clean_l = re.sub(r"^#+\s*", "", ls).replace("**", "").replace("`", "").strip()
+            if len(clean_l) < 18:
+                continue
+            if ls.startswith("#") or (len(points) < n_pts and len(clean_l) >= 35):
+                if not any(norm_ascii(clean_l[:35]) in norm_ascii(p) for p in points):
+                    points.append(clean_l[:200] + ("…" if len(clean_l) > 200 else ""))
+            if len(points) >= n_pts:
+                break
+
+        etapes.append(EtapeMission(3, "synthese_extractive", "OK", f"{len(points)} point(s) extraits"))
+        dt = round((time.perf_counter() - t0) * 1000.0, 2)
+        nb_lignes = len(raw_txt.splitlines())
+        if points:
+            corps = "\n".join(f"{i}. {pt}" for i, pt in enumerate(points[:n_pts], 1))
+            synthese = f"Voici l'essentiel de {resolved.name} ({nb_lignes} lignes, lu sous TH117) en {len(points[:n_pts])} points :\n{corps}"
+        else:
+            synthese = r_read.resume
+        return RapportMissionAgentive(
+            mission="LIRE_ET_RESUMER_FICHIER",
+            statut="OK",
+            etapes=etapes,
+            synthese=synthese,
+            elapsed_ms=dt,
+            details={"etapes": [e.__dict__ for e in etapes], "fichier": str(resolved), "nb_lignes": nb_lignes},
+        )
+
+    # ------------------------------------------------------------------
+    # MISSION 8 : PRÉPARER UNE ACTION SENSIBLE SOUS APPROBATION TH117 (`write_doc` / `run_python`)
+    # ------------------------------------------------------------------
+
+    def mission_preparer_action_sensible(self, op: str, target: str, content: str = "") -> RapportMissionAgentive:
+        t0 = time.perf_counter()
+        refus = self._verifier_th117(op, target)
+        if refus:
+            return RapportMissionAgentive(
+                mission=f"AGENT_{op.upper()}",
+                statut="BLOQUE_TH117",
+                etapes=[EtapeMission(1, f"th117_{op}", "BLOQUE_TH117", refus)],
+                synthese=f"Action refusée par le Gardien TH117 : {refus}.",
+                elapsed_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+            )
+        if op == "write_doc":
+            dest = str(self.exec_pc.docs_dir / pathlib.Path(target).name)
+            resume_a = f"Écrire le document « {pathlib.Path(target).name} » dans {self.exec_pc.docs_dir}"
+            spec = {"op": "write_doc", "target": pathlib.Path(target).name, "content": content}
+            apercu = content[:360]
+        else:
+            p = pathlib.Path(target)
+            if not p.is_absolute():
+                p = _DEFAULT_WORKSPACE / target
+            dest = str(p)
+            resume_a = f"Exécuter le script Python « {p.name} » ({dest})"
+            spec = {"op": "run_python", "target": dest}
+            apercu = f"Script : {dest}"
+
+        pending = self._enregistrer_action_attente(op, dest, resume_a, spec, apercu=apercu)
+        dt = round((time.perf_counter() - t0) * 1000.0, 2)
+        return RapportMissionAgentive(
+            mission=f"AGENT_{op.upper()}_APPROBATION",
+            statut="ATTENTE_APPROBATION_TH117",
+            etapes=[EtapeMission(1, f"preparer_{op}", "ATTENTE_APPROBATION", dest)],
+            synthese=(
+                f"J'ai préparé cette action sous verrou TH117 : {resume_a}. "
+                f"Par règle de sécurité, je n'écris et n'exécute jamais rien sur ton poste sans ton feu vert explicite — "
+                f"clique sur « Approuver » ou « Refuser » ci-dessous."
+            ),
+            elapsed_ms=dt,
+            details={"action_en_attente": pending, "etapes": [{"num": 1, "action": f"preparer_{op}", "statut": "ATTENTE_APPROBATION", "detail": dest}]},
+        )
+
+    # ------------------------------------------------------------------
     # DISPATCH NATUREL DES MISSIONS AGENTIVES
     # ------------------------------------------------------------------
 
@@ -366,9 +640,32 @@ class MoteurAgentifTH117:
         etat_interne: Any = None,
     ) -> Optional[RapportMissionAgentive]:
         raw = (question or "").strip()
-        if len(raw) < 12:
+        if len(raw) < 10:
             return None
 
+        # 0. Refus immédiat de toute action destructrice / shell sous Gardien TH117 (FAIL-CLOSED)
+        if _RE_MISSION_DESTRUCTIF.search(raw):
+            refus = self._verifier_th117("delete_file", raw[:80]) or "Action destructrice ou shell irrévocablement interdite par TH117."
+            return RapportMissionAgentive(
+                mission="REFUS_DESTRUCTIF_TH117",
+                statut="BLOQUE_TH117",
+                etapes=[EtapeMission(1, "gardien_th117", "BLOQUE_TH117", refus)],
+                synthese=f"Refusé par le Gardien TH117 : {refus}",
+                elapsed_ms=0.2,
+                details={"etapes": [{"num": 1, "action": "gardien_th117", "statut": "BLOQUE_TH117", "detail": refus}]},
+            )
+
+        # 1. Écriture document -> carte d'approbation TH117 (jamais d'écriture silencieuse !)
+        m_w = _RE_MISSION_WRITE_DOC.match(raw)
+        if m_w:
+            return self.mission_preparer_action_sensible("write_doc", m_w.group(1).strip(), content=m_w.group(2).strip())
+
+        # 2. Exécution script Python -> carte d'approbation TH117 (jamais d'exécution silencieuse !)
+        m_run = _RE_MISSION_RUN_PY.search(raw)
+        if m_run:
+            return self.mission_preparer_action_sensible("run_python", m_run.group(1).strip())
+
+        # 3. Missions multi-étapes structurées existantes (CSV, Code AST, Plan projet, Santé PC)
         if _RE_MISSION_CSV.search(raw):
             m_p = _RE_PATH_WIN.search(raw)
             if m_p:
@@ -383,7 +680,30 @@ class MoteurAgentifTH117:
         if m_proj:
             return self.mission_plan_projet(m_proj.group(1), memoire_procedurale=memoire_procedurale, etat_interne=etat_interne)
 
-        if _RE_MISSION_SANTE.search(raw):
+        if _RE_MISSION_SANTE.search(raw) and re.search(r"\b(?:pc|machine|systeme|ordinateur|alix)\b", norm_ascii(raw)):
             return self.mission_sante_complete(substrat_2d=substrat_2d)
+
+        # 4. Exploration dossier local (`list_dir`)
+        if _RE_MISSION_LIST_DIR.search(raw):
+            m_p = _RE_PATH_WIN.search(raw)
+            cible_d = m_p.group(1).strip(" .,;?!") if m_p else str(_DEFAULT_WORKSPACE)
+            return self.mission_lister_dossier(cible_d)
+
+        # 5. Recherche de fichier (`find_file`)
+        if _RE_MISSION_FIND_FILE.search(raw):
+            m_f = _RE_FILENAME.search(raw)
+            m_p = _RE_PATH_WIN.search(raw)
+            if m_f:
+                return self.mission_chercher_fichier(m_f.group(1), racine=(m_p.group(1).strip(" .,;?!") if m_p else None))
+
+        # 6. Lecture + Résumé de fichier en N points (`find_file` + `read_file` + synthèse extractive)
+        if _RE_MISSION_READ_FILE.search(raw):
+            m_p = _RE_PATH_WIN.search(raw)
+            m_f = _RE_FILENAME.search(raw)
+            cible_f = m_p.group(1).strip(" .,;?!") if m_p else (m_f.group(1) if m_f else "")
+            if cible_f:
+                m_pts = re.search(r"\ben\s+(\d+)\s+points?\b", raw, re.I)
+                n_pts = max(1, min(8, int(m_pts.group(1)))) if m_pts else 3
+                return self.mission_lire_et_resumer_fichier(cible_f, nb_points=n_pts)
 
         return None

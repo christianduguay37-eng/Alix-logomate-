@@ -53,6 +53,7 @@ _STOP_FOCUS = frozenset({
     "difficile", "facile", "normal", "normale", "possible", "impossible", "necessaire", "efficace",
     "augmente", "augmenter", "diminue", "diminuer", "baisse", "baisser", "monte", "monter",
     "change", "changer", "devient", "devenir", "reste", "rester", "rend", "rendre",
+    "conclure", "gerer", "refuse", "refuser", "ecouter", "privilegier", "choisir", "faut",
     "qu", "estce", "cest", "sil", "plait", "arrive", "passe", "sert", "quoi",
 })
 
@@ -82,7 +83,8 @@ _MORPHO_EXPANSIONS: Dict[str, Tuple[str, ...]] = {
 _RE_HOMONYM_OR_STUB = re.compile(
     r"(?:may\s+refer\s+to|peut\s+d[ée]signer|page\s+d'homonymie|\(homonymie\)|disambiguation|"
     r"est\s+(?:un|une|le|la)\s+(?:[a-zà-ÿ-]+\s+){0,3}(?:film|album|roman|single|chanson|[ée]pisode|jeu\s+vid[ée]o|bande\s+dessin[ée]e|s[ée]rie\s+t[ée]l[ée]vis[ée]e|compagnie\s+de\s+(?:nouveau\s+)?cirque|footballeur|joueur|chanteur|chanteuse|acteur|actrice|r[ée]alisateur|homme\s+politique|femme\s+politique)|"
-    r"roman\s+de\s+la\s+s[ée]rie|sana\s+et\s+amel|\bn[ée]e?\s+le\s+\d{1,2}\s+[a-zéû]+)",
+    r"roman\s+de\s+la\s+s[ée]rie|sana\s+et\s+amel|\bn[ée]e?\s+le\s+\d{1,2}\s+[a-zéû]+|"
+    r"\bhommage\s+[àa]\b|\bs'est\s+[ée]teint(?:e)?\b|\bin\s+memoriam\b|\bn[ée]crologie\b|\bd[ée]c[ée]d[ée]e?\s+le\b)",
     re.I,
 )
 
@@ -556,6 +558,38 @@ class CortexReflexionMultiEtapes:
     ) -> Optional[ResultatReflexionMultiEtapes]:
         t0 = time.perf_counter()
         q_is_fr = not _est_anglais_majoritaire(question)
+
+        # ÉTAPE 0 : Détection de dilemme de valeurs / arbitrage ouvert ("Faut-il privilégier X ou Y ?")
+        m_dil = re.match(
+            r"^(?:faut[- ]il|devrait[- ]on|doit[- ]on|vaut[- ]il\s+mieux)\s+(?:privil[ée]gier|choisir|favoriser|sacrifier|opter\s+pour)\s+"
+            r"(.{3,55}?)\s+(?:ou|plut[oô]t\s+que)\s+(.{3,55}?)\s*\??$",
+            (question or "").strip(),
+            re.I,
+        )
+        if m_dil:
+            opt_a = m_dil.group(1).strip(" ?.,;")
+            opt_b = m_dil.group(2).strip(" ?.,;")
+            prose_dil = (
+                f"Poser le choix en « {opt_a} » ou « {opt_b} » comme deux absolus opposés est souvent un faux dilemme : "
+                f"en réalité, ce sont deux valeurs en tension qui dépendent du contexte, du niveau de risque réel et des garde-fous mis en place. "
+                f"Pousser {opt_a} sans limite finit par écraser {opt_b}, et l'inverse fragilise les conditions mêmes qui permettent à {opt_b} de durer. "
+                f"Pour arbitrer proprement au lieu de trancher par dogme, il faut définir des critères mesurables : quel seuil de risque on refuse de franchir, "
+                f"quelle mesure reste proportionnée, et comment vérifier concrètement ses effets sur le terrain."
+            )
+            return ResultatReflexionMultiEtapes(
+                prose_finale=prose_dil,
+                angle="ARBITRAGE_DILEMME",
+                focus_principal=f"{opt_a} vs {opt_b}",
+                focus_tokens=[norm_ascii(opt_a), norm_ascii(opt_b)],
+                fiche_centrale=(chaine_2d.fiches_actives[0] if (chaine_2d and getattr(chaine_2d, "fiches_actives", None)) else None),
+                titres_croises=[opt_a, opt_b],
+                moteurs_mobilises=["Comprehension_Angle_Focus", "VERITAS_Anti_Faux_Dilemme", "Esprit_Critique"],
+                causes_trouvees=[],
+                effets_trouves=[],
+                nuance_critique="Faux dilemme démonté en arbitrage proportionné",
+                lien_memoire_propre="",
+                elapsed_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+            )
 
         # ÉTAPE 1 : Angle pragmatique + Focus IDF + Variantes morphologiques
         angle = _detecter_angle_question(question)

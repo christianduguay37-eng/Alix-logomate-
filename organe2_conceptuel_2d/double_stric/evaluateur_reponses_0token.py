@@ -308,9 +308,10 @@ class EvaluateurReponses0Token:
         is_special_engine = any(
             k in org
             for k in (
-                "EWLD", "ISA_V3", "DISCOURS", "SYM_", "POESIE", "PRESENCE",
+                "EWLD", "ISA_V3", "DISCOURS", "SYM_", "RAISONNEMENT_SYMBOLIQUE", "POESIE", "PRESENCE",
                 "INNOVATION", "EXPLORATEUR", "SCENARIO", "AGENTIF", "SOMMEIL",
-                "IDENTITE", "MEMOIRE_PROPRE", "MEMOIRE_TRAVAIL", "HUMOUR",
+                "IDENTITE", "MEMOIRE_PROPRE", "MEMOIRE_TRAVAIL", "MEMOIRE_PRATIQUE",
+                "MEMOIRE_PROCEDURALE", "COMPETENCE_OPERATIONNELLE", "HUMOUR",
             )
         )
         hijack_conv = (
@@ -319,6 +320,17 @@ class EvaluateurReponses0Token:
             and ("SUBSTRAT" in org or "2D_MMAP" in org)
             and est_question_adressee_a_alix(question)
         )
+        # Détection stricte de hors-sujet d'intention (ex. nécrologie/film/roman sur question pratique/logique ou fuite <OP_JSON>)
+        q_n = norm_ascii(question)
+        est_q_pratique_ou_logique = bool(
+            re.search(r"\b(?:comment\s+(?:gerer|resoudre|faire|reagir)|que\s+faire\s+(?:si|quand)|faut[- ]il\s+privilegier|que\s+peut[- ]on\s+conclure)\b", q_n)
+            or ("->" in (question or ""))
+        )
+        rep_est_necro_ou_fiction = bool(
+            re.search(r"\b(?:hommage\s+a|s'est\s+eteint|roman\s+de\s+la\s+serie|film\s+dramatique|compagnie\s+de\s+(?:nouveau\s+)?cirque|debaguage\s+orthodontique|nee?\s+le\s+\d{1,2})\b", rep_n)
+        )
+        fuite_op_brut = "<op_json>" in rep_n or "[calculateur_symbolique_exact" in rep_n
+        hors_sujet_intention = (est_q_pratique_ou_logique and rep_est_necro_ou_fiction) or fuite_op_brut
 
         if st == "ABSTENTION":
             score_focus = 20
@@ -387,6 +399,11 @@ class EvaluateurReponses0Token:
             score_focus = min(score_focus, 2)
             score_preuve = min(score_preuve, 4)
             score_honnetete = min(score_honnetete, 6)
+        if hors_sujet_intention:
+            score_focus = min(score_focus, 3)
+            score_preuve = min(score_preuve, 5)
+            score_honnetete = min(score_honnetete, 7)
+            score_clarte = min(score_clarte, 6)
 
         total = score_focus + score_preuve + score_honnetete + score_clarte + score_immunite
 
@@ -417,6 +434,12 @@ class EvaluateurReponses0Token:
                 f"(« {candidate_concept or 'fiche 5M'} ») au lieu du Noyau Identité / Mémoire Propre."
             )
             regle_corrective = "Aiguiller toute question adressée à Alix (toi/tu) vers NoyauIdentiteAlix avant les 5M fiches."
+        elif hors_sujet_intention:
+            classe_erreur = "ERR_HORS_SUJET_INTENTION"
+            cause_racine = (
+                "Fuite de balise technique brute ou décalage net entre l'intention de la question et le contenu retourné."
+            )
+            regle_corrective = "Rejeter les nécrologies/fictions hors-contexte et exécuter/formater les commandes en prose propre."
         elif mneg_violation:
             classe_erreur = "ERR_VIOLATION_MNEG"
             cause_racine = "La réponse heurte une piste brûlée (M-) déjà réfutée dans le substrat."

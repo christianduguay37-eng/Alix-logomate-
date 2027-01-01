@@ -45,14 +45,18 @@ if str(_ORGANE2) not in sys.path:
 
 from alix_logomate_pipeline import AlixLogomatePipeline
 from etat_interne_veralume import EtatInterneVeralume
+from memoire_pratique_mmap import MemoirePratiqueMmap
+from memoire_procedurale_mmap import MemoireProceduraleMmap
+from meta_apprenant_0token import MetaApprenant0Token
 from mmap_conceptuel_2d import SubstratConceptuelMmap
+from moteur_scenarios_0token import MemoireScenariosMmap
 
 DEFAULT_MEM_DIR = _ORGANE2 / "memoire"
 DEFAULT_ETAT_DIR = _ORGANE2 / "memoire_etat_interne"
 
 
 class AlixSimpleBackend:
-    """Pont léger et thread-safe vers Alix (5M fiches + Identité/Mémoire propre + État interne + Double STRIC)."""
+    """Pont léger et thread-safe vers Alix (5M fiches + 4 mémoires C: + Identité/Mémoire propre + Agent TH117)."""
 
     def __init__(self, mem_dir: pathlib.Path = DEFAULT_MEM_DIR) -> None:
         self.mem_dir = pathlib.Path(mem_dir)
@@ -60,13 +64,31 @@ class AlixSimpleBackend:
         t0 = time.perf_counter()
         self.sub = SubstratConceptuelMmap(self.mem_dir, dim=256, slots_per_shard=4096, lru_cap=2048)
         self.etat_interne = EtatInterneVeralume(DEFAULT_ETAT_DIR)
-        self.pipe = AlixLogomatePipeline(self.sub, etat_interne=self.etat_interne)
+        self.mem_pratique = MemoirePratiqueMmap(_ORGANE2 / "memoire_pratique", dim=256, max_slots=16384)
+        self.mem_proc = MemoireProceduraleMmap(_ORGANE2 / "memoire_procedurale", dim=256, max_slots=4096)
+        self.mem_scen = MemoireScenariosMmap(_ORGANE2 / "memoire_scenarios", dim=256, max_slots=4096)
+        self.meta_app = MetaApprenant0Token(_ORGANE2 / "memoire_meta", dim=256, max_slots=4096)
+        self.pipe = AlixLogomatePipeline(
+            self.sub,
+            memoire_pratique=self.mem_pratique,
+            memoire_procedurale=self.mem_proc,
+            memoire_scenarios=self.mem_scen,
+            meta_apprenant=self.meta_app,
+            etat_interne=self.etat_interne,
+        )
         self.boot_ms = round((time.perf_counter() - t0) * 1000.0, 1)
 
     def close(self) -> None:
         with self._lock:
             self.pipe.close()
+            for obj in (self.mem_pratique, self.mem_proc, self.mem_scen, self.meta_app):
+                if hasattr(obj, "close"):
+                    try:
+                        obj.close()
+                    except Exception:
+                        pass
             try:
+                self.etat_interne.mem_intentions.close()
                 self.etat_interne._conn.close()
             except Exception:
                 pass
@@ -78,6 +100,9 @@ class AlixSimpleBackend:
             sk_st = self.pipe.moteur_double_stric.registre_skills.stats()
             mp_st = self.pipe.identite.memoire_propre.stats()
             ei_st = self.etat_interne.resume_compact()
+            gard = getattr(self.pipe.immunite, "_gardien", None) if self.pipe.immunite is not None else None
+            th117_actif = bool(getattr(gard, "allume", False)) if gard is not None else False
+            j_sha = self.pipe.executeur_pc.verifier_journal_sha256()
             return {
                 "ok": True,
                 "fiches_totales": int(self.sub.count_fiches()),
@@ -92,6 +117,10 @@ class AlixSimpleBackend:
                 "memoire_propre_episodes": int(mp_st.get("episodes", 0)),
                 "niveau_cpc": str(ei_st.get("niveau_cpc", "CPC-Q2")),
                 "phase_respiratoire": str(ei_st.get("phase_respiratoire", "INSPIRATION")),
+                "th117_actif": th117_actif,
+                "journal_sha256_ok": bool(j_sha.get("intact", True)),
+                "journal_sha256_entrees": int(j_sha.get("nb_entrees", 0)),
+                "actions_en_attente": len(self.pipe.moteur_agentif.lister_actions_en_attente()),
                 "boot_ms": self.boot_ms,
                 "tokens": 0,
             }
@@ -124,6 +153,8 @@ class AlixSimpleBackend:
                 "concept": conc,
                 "double_stric": ds,
                 "reflexion_multietapes": rep.get("reflexion_multietapes"),
+                "etapes_agent": rep.get("etapes_agent"),
+                "action_en_attente": rep.get("action_en_attente"),
                 "evaluation": ev,
             }
 
@@ -178,6 +209,21 @@ class AlixSimpleBackend:
         with self._lock:
             prof = self.pipe.identite.mettre_a_jour_profil(patch)
             return {"ok": True, "profil": prof}
+
+    def decider_action_agent(self, action_id: str, approuve: bool) -> Dict[str, Any]:
+        with self._lock:
+            return self.pipe.moteur_agentif.decider_action_en_attente(action_id, approuve)
+
+    def basculer_th117(self, actif: bool) -> Dict[str, Any]:
+        with self._lock:
+            if self.pipe.immunite is None:
+                return {"ok": False, "th117_actif": False}
+            if actif:
+                self.pipe.immunite.relancer_gardien()
+            else:
+                self.pipe.immunite.arreter_urgence()
+            gard = getattr(self.pipe.immunite, "_gardien", None)
+            return {"ok": True, "th117_actif": bool(getattr(gard, "allume", False))}
 
 
 class AlixThreadSafeProxy:
@@ -262,6 +308,12 @@ class AlixThreadSafeProxy:
 
     def maj_profil(self, patch: Dict[str, Any]) -> Dict[str, Any]:
         return self._call(lambda b: b.maj_profil(patch))
+
+    def decider_action_agent(self, action_id: str, approuve: bool) -> Dict[str, Any]:
+        return self._call(lambda b: b.decider_action_agent(action_id, approuve))
+
+    def basculer_th117(self, actif: bool) -> Dict[str, Any]:
+        return self._call(lambda b: b.basculer_th117(actif))
 
     def close(self) -> None:
         if self._thread.is_alive():
@@ -373,6 +425,17 @@ def make_handler(backend: Any, static_dir: pathlib.Path):
                     return
                 if path == "/api/identite/profil":
                     self._send_json(backend.maj_profil(body if isinstance(body, dict) else {}))
+                    return
+                if path == "/api/agent/decider":
+                    self._send_json(
+                        backend.decider_action_agent(
+                            action_id=str(body.get("action_id") or ""),
+                            approuve=bool(body.get("approuve", False)),
+                        )
+                    )
+                    return
+                if path == "/api/agent/th117":
+                    self._send_json(backend.basculer_th117(bool(body.get("actif", True))))
                     return
                 self.send_error(404, "Endpoint inconnu")
             except Exception as exc:

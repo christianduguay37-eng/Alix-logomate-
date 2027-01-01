@@ -26,9 +26,12 @@ const repereInput = document.getElementById("repere-input");
 const idReperesList = document.getElementById("id-reperes-list");
 const idJournalList = document.getElementById("id-journal-list");
 const idEpisodesList = document.getElementById("id-episodes-list");
+const th117Badge = document.getElementById("th117-badge");
+const btnToggleTh117 = document.getElementById("btn-toggle-th117");
 
 let showDetailsByDefault = false;
 let busy = false;
+let currentTh117Actif = true;
 
 function formatNumber(n) {
   return Number(n || 0).toLocaleString("fr-CA");
@@ -40,8 +43,14 @@ async function refreshStatus() {
     const st = await r.json();
     if (!st.ok) throw new Error("status nok");
     statusDot.className = "dot online";
+    currentTh117Actif = st.th117_actif !== false;
+    if (th117Badge && btnToggleTh117) {
+      th117Badge.textContent = currentTh117Actif ? "TH117 ACTIF · SHA-256" : "TH117 COUPÉ (ARRÊT)";
+      th117Badge.className = "pill " + (currentTh117Actif ? "good" : "warn");
+      btnToggleTh117.textContent = currentTh117Actif ? "Couper TH117" : "Réarmer TH117";
+    }
     statusSummary.textContent =
-      `${formatNumber(st.fiches_totales)} fiches · ${st.skills_actifs} skills · 0 token`;
+      `${formatNumber(st.fiches_totales)} fiches · ${st.skills_actifs} skills · TH117 ${currentTh117Actif ? "ON" : "OFF"} · 0 token`;
     footerStats.textContent =
       `C: autonome · ${st.niveau_cpc || "CPC"} · Mémoire propre : ${st.memoire_propre_reperes || 0} repère(s), ${st.memoire_propre_episodes || 0} échange(s) ` +
       `· Évaluateur : ${st.eval_score_moy}/100`;
@@ -118,6 +127,72 @@ function appendAlixMessage(data) {
   bubble.className = "bubble";
   bubble.textContent = data.reponse || "(réponse vide)";
   wrap.appendChild(bubble);
+
+  // Suivi visuel des étapes agentiques exécutées sous TH117
+  if (Array.isArray(data.etapes_agent) && data.etapes_agent.length > 0) {
+    const stepsWrap = document.createElement("div");
+    stepsWrap.className = "agent-steps";
+    data.etapes_agent.forEach((et) => {
+      const sp = document.createElement("span");
+      const stU = String(et.statut || "OK").toUpperCase();
+      sp.className = "agent-step-pill" + (stU.includes("ATTENTE") ? " warn" : (stU.includes("BLOQUE") || stU.includes("ERREUR") ? " err" : ""));
+      sp.textContent = `${et.num}. ${et.action} (${stU})`;
+      stepsWrap.appendChild(sp);
+    });
+    wrap.appendChild(stepsWrap);
+  }
+
+  // Carte interactive d'approbation TH117 (Approuver / Refuser en 1 clic pour toute écriture ou exécution)
+  if (data.action_en_attente && data.action_en_attente.action_id) {
+    const act = data.action_en_attente;
+    const card = document.createElement("div");
+    card.className = "th117-card";
+    const head = document.createElement("div");
+    head.className = "th117-card-head";
+    head.textContent = `Approbation TH117 requise — ${act.op} → ${act.target}`;
+    card.appendChild(head);
+
+    if (act.apercu) {
+      const prev = document.createElement("div");
+      prev.className = "th117-card-preview";
+      prev.textContent = act.apercu;
+      card.appendChild(prev);
+    }
+
+    const btns = document.createElement("div");
+    btns.className = "th117-actions";
+    const bOk = document.createElement("button");
+    bOk.className = "btn-approve";
+    bOk.textContent = "Approuver (TH117)";
+    const bNo = document.createElement("button");
+    bNo.className = "btn-reject";
+    bNo.textContent = "Refuser";
+    btns.appendChild(bOk);
+    btns.appendChild(bNo);
+    card.appendChild(btns);
+
+    async function decider(approuve) {
+      bOk.disabled = true;
+      bNo.disabled = true;
+      try {
+        const r = await fetch("/api/agent/decider", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ action_id: act.action_id, approuve }),
+        });
+        const res = await r.json();
+        const sha = res.sha256_journal ? ` · SHA-256 ${String(res.sha256_journal).slice(0, 12)}` : "";
+        btns.innerHTML = `<span style="color:${approuve && res.ok ? "var(--ok)" : "var(--warn)"};font-size:12.5px;">${approuve && res.ok ? "✓" : "✕"} ${res.message || res.statut}${sha}</span>`;
+        refreshStatus();
+      } catch (_e) {
+        bOk.disabled = false;
+        bNo.disabled = false;
+      }
+    }
+    bOk.addEventListener("click", () => decider(true));
+    bNo.addEventListener("click", () => decider(false));
+    wrap.appendChild(card);
+  }
 
   // Barre compacte d'infos + actions
   const meta = document.createElement("div");
@@ -435,6 +510,19 @@ if (repereForm) {
       refreshIdentite();
       refreshStatus();
     }
+  });
+}
+
+if (btnToggleTh117) {
+  btnToggleTh117.addEventListener("click", async () => {
+    try {
+      await fetch("/api/agent/th117", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ actif: !currentTh117Actif }),
+      });
+      refreshStatus();
+    } catch (_e) {}
   });
 }
 

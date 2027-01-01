@@ -179,8 +179,11 @@ def run_benchmark(mem_dir: pathlib.Path, label: str, out_json: pathlib.Path, max
         flush=True,
     )
 
-    # 2. Rappel généraliste 80 requêtes (10 domaines)
-    pipe = AlixLogomatePipeline(sub)
+    # 2. Rappel généraliste 80 requêtes (10 domaines) — identité isolée en tmp pour ne pas polluer memoire_propre.sqlite
+    import tempfile as _tf_b
+    from identite_alix import NoyauIdentiteAlix as _NIA_b
+    _td_id_b = _tf_b.TemporaryDirectory(ignore_cleanup_errors=True)
+    pipe = AlixLogomatePipeline(sub, identite=_NIA_b(store_dir=pathlib.Path(_td_id_b.name)))
     dom_stats: Dict[str, Dict[str, Any]] = collections.defaultdict(lambda: {"n": 0, "hit_kw": 0, "hit_score": 0, "scores": [], "lats": []})
     recall_details: List[Dict[str, Any]] = []
     all_lats: List[float] = []

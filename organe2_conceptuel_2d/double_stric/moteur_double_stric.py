@@ -239,9 +239,9 @@ class MoteurDoubleSTRIC:
                     continue
                 body_n = norm_ascii(f.vertical.all_text())
                 if re.search(
-                    r"(?:may refer to|peut designer|homonymie|disambiguation|roman de la serie|compagnie de nouveau cirque|est un film|est un roman)",
-                    body_n[:220],
-                ) or "homonymie" in cn:
+                    r"(?:may refer to|peut designer|homonymie|disambiguation|roman de la serie|compagnie de nouveau cirque|est un film|est un roman|hommage a|s'est eteint|in memoriam|necrologie)",
+                    body_n[:240],
+                ) or "homonymie" in cn or "hommage a" in cn:
                     continue
                 in_title = bool(rarest and (rarest in cn or (len(rarest) >= 5 and rarest[:5] in cn)))
                 in_body = bool(rarest and (rarest in body_n or (len(rarest) >= 5 and rarest[:5] in body_n)))

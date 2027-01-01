@@ -810,7 +810,7 @@ class AlixLogomatePipeline:
                         elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
                     )
 
-        # 1D-bis. Pilier 3 (Bloc A) — Missions Agentives Multi-Étapes locales sous Gardien TH117 (CSV, Code AST, Plan Projet, Santé)
+        # 1D-bis. Pilier 3 (Forme Agentique) — Planificateur Multi-Étapes sous Gardien TH117 (Lecture auto + Approbation écriture/Python)
         res_ag = self.moteur_agentif.executer_demande(
             raw_q,
             substrat_2d=self.substrat_2d,
@@ -818,22 +818,33 @@ class AlixLogomatePipeline:
             etat_interne=self.etat_interne,
         )
         if res_ag is not None:
-            st_ag = "REFUTE" if res_ag.statut == "BLOQUE_TH117" else "PROUVE"
+            if res_ag.statut == "BLOQUE_TH117":
+                st_ag, sg_ag = "REFUTE", -1
+            elif res_ag.statut == "ATTENTE_APPROBATION_TH117":
+                st_ag, sg_ag = "ATTENTE_APPROBATION", 0
+            else:
+                st_ag, sg_ag = "PROUVE", 1
+            etapes_ser = [
+                {"num": e.num, "action": e.action, "statut": e.statut, "detail": e.detail, "elapsed_ms": e.elapsed_ms}
+                for e in (res_ag.etapes or [])
+            ]
             return PreuveAmont(
                 question_brute=raw_q,
                 question_normalisee=q_norm,
                 registre_qc=registre,
                 organe_source=f"Moteur_Agentif_TH117/{res_ag.mission}",
                 statut=st_ag,
-                signe_logique=-1 if st_ag == "REFUTE" else 1,
+                signe_logique=sg_ag,
                 synthese_niveau0=res_ag.synthese,
-                faits_prouves=[f"Mission {res_ag.mission} ({len(res_ag.etapes)} étapes)"],
+                faits_prouves=[f"Mission {res_ag.mission} ({len(etapes_ser)} étapes)"],
                 alertes_lucifer=alertes_in,
                 elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
                 details={
                     "operationnel_verbatim": True,
                     "mission_agentive": res_ag.mission,
-                    "nb_etapes": len(res_ag.etapes),
+                    "nb_etapes": len(etapes_ser),
+                    "etapes_agent": etapes_ser,
+                    "action_en_attente": (res_ag.details or {}).get("action_en_attente"),
                     "agent_details": res_ag.details,
                 },
             )
@@ -1312,11 +1323,23 @@ class AlixLogomatePipeline:
                 )
 
         # 2E-ter. Mémoire Pratique & Dialogue QC `.mmap` PRIORITAIRE sur les situations personnelles / code / premiers soins
-        is_def_or_comp = bool(re.match(r"^(?:c'est\s+quoi|cest\s+quoi|qu'est-ce\s+que|explique(?:-moi)?|quelle?\s+est\s+la\s+diff[ée]rence|qui\s+es-tu)\b", low_raw))
+        is_def_or_comp = bool(
+            re.match(
+                r"^(?:c'est\s+quoi|cest\s+quoi|qu'est-ce\s+que|explique(?:-moi)?|quelle?\s+est\s+la\s+diff[ée]rence|qui\s+es-tu|"
+                r"pourquoi\b|quels?\s+sont\s+les?\s+(?:effets?|causes?|cons[ée]quences?)|comment\s+(?:fonctionne|marche)|faut[- ]il\s+privil[ée]gier)\b",
+                low_raw,
+            )
+        )
         if self.memoire_pratique is not None and not is_def_or_comp:
             hit_p = self.memoire_pratique.chercher(raw_q) or (
                 self.memoire_pratique.chercher(q_norm) if q_norm != raw_q else None
             )
+            if hit_p is not None:
+                _mp_stop = {"comment", "gerer", "faire", "avec", "pour", "dans", "plus", "moins", "tout", "bien", "quel", "quelle", "quels", "quelles", "est", "sont", "une", "des", "les", "pas", "que", "qui"}
+                _q_toks = {w for w in re.findall(r"[a-z0-9]{4,}", norm_ascii(raw_q)) if w not in _mp_stop}
+                _h_blob = norm_ascii(str(hit_p.get("prompt") or "") + " " + str(hit_p.get("reply") or "") + " " + str(hit_p.get("domaine") or ""))
+                if _q_toks and not any((t in _h_blob or (len(t) >= 5 and t[:5] in _h_blob)) for t in _q_toks):
+                    hit_p = None
             if hit_p is not None:
                 v_p = hit_p.get("verdict", "PROUVE")
                 st_p = "REFUTE" if v_p == "REFUTE" else "PROUVE"
@@ -1772,6 +1795,8 @@ class AlixLogomatePipeline:
             "preuve": preuve,
             "double_stric": trace_stric,
             "reflexion_multietapes": (preuve.details.get("reflexion_multietapes") if isinstance(preuve.details, dict) else None),
+            "etapes_agent": (preuve.details.get("etapes_agent") if isinstance(preuve.details, dict) else None),
+            "action_en_attente": (preuve.details.get("action_en_attente") if isinstance(preuve.details, dict) else None),
             "evaluation_reponse": trace_stric["evaluation_100"],
             "etat_interne": (self.etat_interne.resume_compact() if self.etat_interne is not None else None),
             "initiative_proposee": (pulse_etat.get("initiative_proposee") if pulse_etat is not None else None),

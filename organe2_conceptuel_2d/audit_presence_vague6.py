@@ -176,8 +176,9 @@ def main() -> int:
 
         t4 = pipe.repondre("C'est quoi le piège à éviter ?", auto_apprendre=False)
         check(
-            "Tour 4 « C'est quoi le piège ? » expose la règle M- du CELI",
-            t4["organe_source"] == "Memoire_Travail/SUIVI_PIEGE" and "M-" in t4["reponse"],
+            "Tour 4 « C'est quoi le piège ? » expose la règle M- du CELI en prose naturelle",
+            t4["organe_source"] == "Memoire_Travail/SUIVI_PIEGE"
+            and ("piège" in t4["reponse"].lower() or "idée reçue" in t4["reponse"].lower()),
         )
 
         t5 = pipe.repondre("Va plus loin", auto_apprendre=False)

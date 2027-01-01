@@ -937,8 +937,38 @@ class MoteurRaisonnementSymbolique0Token:
                     "faits": [f"{body} -> {cls}"],
                 }
 
-        # 2. Résolution mathématique directe en conversation ("résous 2x + 5 = 17", "dérive x^3 + 2x", "factorise 392")
-        m_res = re.match(r"^(?:resous|résous|solve|resoudre|résoudre)\s*[:\-]?\s*(.+?)\??$", q, re.I)
+        # 1B. Déduction logique naturelle en français : "Si P -> Q et non Q, que peut-on conclure ?" / Modus Ponens / Tollens / Sophismes
+        m_nat_log = re.match(
+            r"^(?:si\s+)([A-Za-z][A-Za-z0-9_]*)\s*(?:->|=>|→|implique)\s*([A-Za-z][A-Za-z0-9_]*)\s+"
+            r"(?:et|,)\s*(?:(non|pas|~|¬)\s*)?([A-Za-z][A-Za-z0-9_]*)\s*"
+            r"(?:(?:,\s*)?(?:que\s+peut[- ]on\s+conclure|quelle\s+est\s+la\s+conclusion|alors|donc|on\s+conclut\s+quoi)\s*\??)?$",
+            q,
+            re.I,
+        )
+        if m_nat_log:
+            p_var = m_nat_log.group(1).strip()
+            q_var = m_nat_log.group(2).strip()
+            neg_2 = bool(m_nat_log.group(3))
+            v2 = m_nat_log.group(4).strip()
+            if v2.lower() == p_var.lower() and not neg_2:
+                rep = f"Par Modus Ponens, puisque {p_var} implique {q_var} et que {p_var} est vrai, on conclut logiquement {q_var}."
+                return {"mode": "RAISONNEMENT_SYMBOLIQUE/MODUS_PONENS", "statut_pipeline": "PROUVE", "signe_logique": 1, "synthese": rep, "faits": [f"{p_var} -> {q_var}, {p_var} |- {q_var}"]}
+            if v2.lower() == q_var.lower() and neg_2:
+                rep = f"Par Modus Tollens, puisque {p_var} implique {q_var} et que {q_var} est faux (non {q_var}), on conclut logiquement non {p_var}."
+                return {"mode": "RAISONNEMENT_SYMBOLIQUE/MODUS_TOLLENS", "statut_pipeline": "PROUVE", "signe_logique": 1, "synthese": rep, "faits": [f"{p_var} -> {q_var}, ~{q_var} |- ~{p_var}"]}
+            if v2.lower() == q_var.lower() and not neg_2:
+                rep = f"Attention, on ne peut rien conclure sur {p_var} : déduire {p_var} à partir de {p_var} → {q_var} et {q_var} serait le sophisme de l'affirmation du conséquent (une autre cause peut avoir produit {q_var})."
+                return {"mode": "RAISONNEMENT_SYMBOLIQUE/SOPHISME_CONSEQUENT", "statut_pipeline": "REFUTE", "signe_logique": -1, "synthese": rep, "faits": [f"{p_var} -> {q_var}, {q_var} |/- {p_var}"]}
+            if v2.lower() == p_var.lower() and neg_2:
+                rep = f"Attention, on ne peut rien conclure sur {q_var} : déduire non {q_var} à partir de {p_var} → {q_var} et non {p_var} serait le sophisme de la négation de l'antécédent ({q_var} peut quand même être vrai pour une autre raison)."
+                return {"mode": "RAISONNEMENT_SYMBOLIQUE/SOPHISME_ANTECEDENT", "statut_pipeline": "REFUTE", "signe_logique": -1, "synthese": rep, "faits": [f"{p_var} -> {q_var}, ~{p_var} |/- ~{q_var}"]}
+
+        # 2. Résolution mathématique directe en conversation ("résous l'équation 3x - 7 = 14", "résous 2x + 5 = 17", "dérive x^3 + 2x", "factorise 392")
+        m_res = re.match(
+            r"^(?:resous|résous|solve|resoudre|résoudre)\s*(?:l'[ée]quation|l'equation|une\s+[ée]quation)?\s*[:\-]?\s*(.+?)\??$",
+            q,
+            re.I,
+        )
         if m_res and "=" in m_res.group(1):
             lhs_s, rhs_s = m_res.group(1).split("=", 1)
             lhs, rhs = _parse_sympy_safe(lhs_s), _parse_sympy_safe(rhs_s)
