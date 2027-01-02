@@ -373,7 +373,7 @@ class CortexReflexionMultiEtapes:
             elif match_title_contains:
                 sc += 2.6
                 # Bonus si le titre est concis (concept encyclopédique propre vs papier académique de 12 mots)
-                if len(concept) <= 32:
+                if len(concept) <= 38 or (tier == "OR" and len(concept) <= 50):
                     sc += 1.6
                 elif len(concept) > 55:
                     sc -= 2.2
@@ -643,7 +643,7 @@ class CortexReflexionMultiEtapes:
             "cours", "temps", "cas", "part", "suite", "fin", "forme", "mode", "type",
             "chose", "fait", "point", "niveau", "cadre", "sens", "lieu", "objet", "sujet",
         })
-        for _sc, fiche, _tier in fiches[:3]:
+        for _sc, fiche, _tier in fiches[:4]:
             for lh in (getattr(fiche, "horizontal", None) or []):
                 cib = str(getattr(lh, "cible", "") or "").strip()
                 det = _clean_segment_fiche(str(getattr(lh, "detail", "") or ""))

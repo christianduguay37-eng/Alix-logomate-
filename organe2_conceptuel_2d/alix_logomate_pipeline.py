@@ -257,7 +257,7 @@ class AlixLogomatePipeline:
         self.etat_interne = etat_interne
         self.sculpteur_salle = sculpteur_salle
         self.presence_dialogue = PresenceDialogueVivante()
-        self.memoire_travail = MemoireTravailConversation(max_tours=6)
+        self.memoire_travail = MemoireTravailConversation(max_tours=20)
         self.enable_competences_op = enable_competences_op
         self.enable_scenarios = enable_scenarios
 
@@ -638,13 +638,15 @@ class AlixLogomatePipeline:
             raw_q = anaph
         suivi_ana = self.memoire_travail.resoudre_anaphore_suivi(raw_q)
         if suivi_ana:
-            if suivi_ana.startswith("DIAGNOSTIC_SUIVI:"):
-                msg_ds = suivi_ana.split(":", 1)[1].strip()
+            if suivi_ana.startswith(("DIAGNOSTIC_SUIVI:", "DIRECT_SUIVI:")):
+                tag_s, msg_ds = suivi_ana.split(":", 1)
+                msg_ds = msg_ds.strip()
+                org_s = "Memoire_Travail/SUIVI_DIAGNOSTIC" if tag_s == "DIAGNOSTIC_SUIVI" else "Memoire_Travail/SUIVI_CONTRASTE_MNEG"
                 return PreuveAmont(
                     question_brute=question,
                     question_normalisee=raw_q,
                     registre_qc="R2_BANC_DE_BOIS",
-                    organe_source="Memoire_Travail/SUIVI_DIAGNOSTIC",
+                    organe_source=org_s,
                     statut="PROUVE",
                     signe_logique=1,
                     synthese_niveau0=msg_ds,
@@ -660,11 +662,14 @@ class AlixLogomatePipeline:
             aud = self.immunite.auditer_entree(raw_q)
             alertes_in = aud.get("alertes") or []
 
-        # 0-ter. Relances qui réécrivent la dernière sortie, avant scénarios / 5M fiches / mémoire pratique
+        # 0-ter. Relances qui réécrivent la dernière sortie ou naviguent le fil (résumé, retour sujet, justification),
+        # AVANT LMH / scénarios / 5M fiches pour éviter toute collision lexicale ou fausse ambiguïté.
         recon_cf = self.memoire_travail.reconstruire_contre_fait(raw_q)
         if recon_cf:
             raw_q = recon_cf
-        res_rew = self.memoire_travail.traiter_reecriture_sortie(raw_q)
+        res_rew = self.memoire_travail.traiter_reecriture_sortie(raw_q) or self.memoire_travail.traiter_fil_et_justification(
+            raw_q, pont_raisonnement=self.pont_raisonnement
+        )
         if res_rew is not None:
             return PreuveAmont(
                 question_brute=question,
@@ -1192,7 +1197,7 @@ class AlixLogomatePipeline:
                 )
 
         # 1I. Mémoire de Travail Multi-Tours ("plus simple", "exemple", "piège", "va plus loin") + Présence Conversationnelle Vivante
-        res_suivi = self.memoire_travail.traiter_relance_suivi(raw_q)
+        res_suivi = self.memoire_travail.traiter_relance_suivi(raw_q, pont_raisonnement=self.pont_raisonnement)
         if res_suivi is not None:
             return PreuveAmont(
                 question_brute=raw_q,
@@ -2095,13 +2100,14 @@ class AlixLogomatePipeline:
                 if pulse_etat["enquete_vcp1c"] not in reponse:
                     reponse = reponse.rstrip() + "\n\n" + pulse_etat["enquete_vcp1c"]
 
-        # Mémorisation courte (6 derniers tours) pour relances naturelles ("plus simple", "exemple", "et par rapport à...")
+        # Mémorisation conversationnelle (20 derniers tours + pile de sujets) pour suivi naturel multi-tours
         self.memoire_travail.enregistrer_tour(
             question=question,
             reponse=reponse,
             organe_source=preuve.organe_source,
             statut=preuve.statut,
             preuve_details=(preuve.details if isinstance(preuve.details, dict) else None),
+            faits_prouves=preuve.faits_prouves,
         )
         # Gravure persistante dans la Mémoire Propre d'Alix (100 % séparée des 5M fiches encyclopédiques)
         if getattr(self, "identite", None) is not None and len((question or "").strip()) >= 3:

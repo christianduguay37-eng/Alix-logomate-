@@ -32,6 +32,7 @@ import re
 from typing import Any, Deque, Dict, List, Optional, Tuple
 
 from alix_2d_schema import FicheConcept2D, norm_ascii
+from cerveau_raisonnement.moteur_dialogue_multitours import MoteurDialogueMultiTours
 
 
 # ==============================================================================
@@ -39,16 +40,20 @@ from alix_2d_schema import FicheConcept2D, norm_ascii
 # ==============================================================================
 
 class MemoireTravailConversation:
-    """Mémoire de travail courte (6 derniers tours) permettant des conversations naturelles suivies."""
+    """Mémoire de travail étendue (20 derniers tours + pile de sujets restaurable) pour des conversations suivies."""
 
-    def __init__(self, max_tours: int = 6):
+    def __init__(self, max_tours: int = 20):
         self.tours: Deque[Dict[str, Any]] = collections.deque(maxlen=max_tours)
         self.dernier_concept: Optional[str] = None
         self.derniere_fiche: Optional[FicheConcept2D] = None
         self.dernier_organe: Optional[str] = None
+        self.dernier_statut: Optional[str] = None
         self.derniere_reponse: Optional[str] = None
         self.derniere_question: Optional[str] = None
+        self.derniers_faits: List[str] = []
         self.concepts_recents: List[str] = []
+        self.historique_sujets: Dict[str, Dict[str, Any]] = {}
+        self.curseurs_sujet: Dict[str, Dict[str, int]] = {}
 
     def enregistrer_tour(
         self,
@@ -57,46 +62,108 @@ class MemoireTravailConversation:
         organe_source: str,
         statut: str,
         preuve_details: Optional[Dict[str, Any]] = None,
+        faits_prouves: Optional[List[str]] = None,
     ) -> None:
         det = preuve_details or {}
         fiche: Optional[FicheConcept2D] = None
         concept: Optional[str] = None
+        faits = list(faits_prouves or [])
+
+        # Les tours purement méta/navigation/présence ne doivent pas écraser le sujet actif ni sa fiche
+        est_meta_tour = organe_source.startswith((
+            "Memoire_Travail/FIL_",
+            "Memoire_Travail/SUIVI_JUSTIFIER",
+            "Presence_Dialogue/",
+        ))
 
         chaine = det.get("chaine_2d")
         if chaine is not None and getattr(chaine, "fiches_actives", None):
             fiche = chaine.fiches_actives[0]
             concept = fiche.concept
+            # En mode croisement / comparaison (A vs B), enregistrer les deux concepts récents pour « Et l'autre ? »
+            if len(chaine.fiches_actives) >= 2:
+                for fx in chaine.fiches_actives[:2]:
+                    c_fx = re.sub(r"\s*\([^)]*\)", "", str(getattr(fx, "concept", "") or "")).strip()
+                    if c_fx and (not self.concepts_recents or norm_ascii(self.concepts_recents[-1]) != norm_ascii(c_fx)):
+                        self.concepts_recents.append(c_fx)
+                self.concepts_recents = self.concepts_recents[-6:]
 
-        if concept is None:
-            # Garder le sujet même hors fiche 2D (diagnostic, pont, compétence).
-            q_toks = [
-                t for t in re.findall(r"[a-z0-9]{3,}", norm_ascii(question))
-                if t not in {"quoi", "cest", "est", "les", "des", "une", "pour", "dans", "avec", "quel", "quelle"}
-            ]
-            if q_toks and statut == "PROUVE":
-                concept = q_toks[0] if len(q_toks) == 1 else " ".join(q_toks[:3])
+        # Si comparaison explicite ("différence entre A et B" / "lien entre A et B"), mémoriser les 2 pôles
+        m_ab = re.search(
+            r"\b(?:diff[ée]rence|lien|rapport)\s+entre\s+(?:le\s+|la\s+|l'|un\s+|une\s+)?([^?]{2,40}?)\s+et\s+(?:le\s+|la\s+|l'|un\s+|une\s+)?([^?]{2,40})\??$",
+            question or "",
+            re.I,
+        )
+        if m_ab and statut == "PROUVE":
+            for pole in (m_ab.group(1).strip(" ?!.,;"), m_ab.group(2).strip(" ?!.,;")):
+                if len(pole) >= 2 and (not self.concepts_recents or norm_ascii(self.concepts_recents[-1]) != norm_ascii(pole)):
+                    self.concepts_recents.append(pole)
+            self.concepts_recents = self.concepts_recents[-6:]
 
-        if concept is not None:
+        if concept is None and not est_meta_tour:
+            # Garder un label humain propre même hors fiche 2D (compétence, diagnostic, pont).
+            comp = str(det.get("competence") or "")
+            if comp:
+                _comp_labels = {
+                    "document_courriel_poli": "courriel",
+                    "document_plan_action": "plan d'action",
+                    "document_compte_rendu": "compte rendu",
+                    "taxes_qc": "calcul de taxes",
+                    "hypotheque": "calcul hypothécaire",
+                    "budget": "budget",
+                }
+                concept = _comp_labels.get(comp, comp.replace("document_", "").replace("_", " "))
+            elif det.get("suivi_concept") and det.get("suivi_concept") not in ("derniere_sortie", "fil_session", "nouveau_sujet"):
+                concept = str(det["suivi_concept"])
+            else:
+                q_toks = [
+                    t for t in re.findall(r"[a-z0-9]{3,}", norm_ascii(question))
+                    if t not in {"quoi", "cest", "est", "les", "des", "une", "pour", "dans", "avec", "quel", "quelle", "explique", "comment", "pourquoi", "ecris", "redige", "fais", "court", "poli"}
+                ]
+                if q_toks and statut == "PROUVE":
+                    concept = q_toks[0] if len(q_toks) == 1 else " ".join(q_toks[:3])
+
+        if concept is not None and not est_meta_tour:
             self.dernier_concept = concept
             if fiche is not None:
                 self.derniere_fiche = fiche
             court = re.sub(r"\s*\([^)]*\)", "", concept).strip() or concept
             if court and (not self.concepts_recents or norm_ascii(self.concepts_recents[-1]) != norm_ascii(court)):
                 self.concepts_recents.append(court)
-                self.concepts_recents = self.concepts_recents[-4:]
+                self.concepts_recents = self.concepts_recents[-6:]
+            k_suj = norm_ascii(court)
+            if k_suj:
+                prev_entry = self.historique_sujets.get(k_suj) or {}
+                self.historique_sujets[k_suj] = {
+                    "concept": concept,
+                    "fiche": fiche or prev_entry.get("fiche"),
+                    "organe": organe_source,
+                    "statut": statut,
+                    "reponse": reponse,
+                    "question": question,
+                    "faits": faits or prev_entry.get("faits") or [],
+                }
+                if len(self.historique_sujets) > 20:
+                    oldest = next(iter(self.historique_sujets))
+                    self.historique_sujets.pop(oldest, None)
         elif statut == "PROUVE" and organe_source.startswith(("Competence_Operationnelle/", "Moteur_Scenarios/", "Memoire_Procedurale_Mmap/")):
             # Garde l'ancrage sur le sujet opérationnel récent sans écraser une fiche conceptuelle riche si vide
             pass
 
-        self.dernier_organe = organe_source
-        self.derniere_reponse = reponse
-        self.derniere_question = question
+        if not est_meta_tour:
+            self.dernier_organe = organe_source
+            self.dernier_statut = statut
+            self.derniere_reponse = reponse
+            self.derniere_question = question
+            self.derniers_faits = faits
         self.tours.append({
             "question": question,
             "reponse": reponse,
             "organe": organe_source,
             "statut": statut,
             "concept": concept or self.dernier_concept,
+            "faits": faits,
+            "fiche": fiche or (self.derniere_fiche if not est_meta_tour else None),
         })
 
     def resoudre_anaphore_comparaison(self, question: str) -> Optional[str]:
@@ -144,7 +211,7 @@ class MemoireTravailConversation:
                         f"DIAGNOSTIC_SUIVI: {nom.capitalize()} reste une piste crédible dans le diagnostic précédent, "
                         f"parmi les causes encore ouvertes. Ce n'est pas encore une preuve unique."
                     )
-        return None
+        return MoteurDialogueMultiTours.resoudre_anaphore_etendue(self, question)
 
     def reconstruire_contre_fait(self, question: str) -> Optional[str]:
         """Si le tour précédent était un diagnostic et qu'on inverse un fait intact, réécrit la question d'origine."""
@@ -254,13 +321,26 @@ class MemoireTravailConversation:
                         "concept": self.dernier_concept or "derniere_sortie",
                         "reponse": nouveau,
                     }
-        return None
+        return MoteurDialogueMultiTours.traiter_reecriture_etendue(self, question)
 
-    def traiter_relance_suivi(self, question: str) -> Optional[Dict[str, Any]]:
+    def traiter_fil_et_justification(
+        self,
+        question: str,
+        pont_raisonnement: Any = None,
+    ) -> Optional[Dict[str, Any]]:
+        """Traite navigation de fil (résumé, retour sur sujet, changement), justification et exploration progressive."""
+        return MoteurDialogueMultiTours.traiter_suivi_fil_dialogue(
+            self, question, pont_raisonnement=pont_raisonnement
+        )
+
+    def traiter_relance_suivi(self, question: str, pont_raisonnement: Any = None) -> Optional[Dict[str, Any]]:
         """Traite directement les relances courtes sur le dernier concept actif (plus simple, exemple, piège, aller plus loin)."""
         rew = self.traiter_reecriture_sortie(question)
         if rew is not None:
             return rew
+        fil = self.traiter_fil_et_justification(question, pont_raisonnement=pont_raisonnement)
+        if fil is not None:
+            return fil
         if self.derniere_fiche is None or not self.dernier_concept:
             return None
         qa = norm_ascii(question)
