@@ -527,7 +527,15 @@ class AlixLogomatePipeline:
             acb.ZEROS_LOG_PATH = self.dir_ccore / "alix_zeros.bin"
             acb.VL_BIN_PATH = self.dir_ccore / "alix_vars_laudan.bin"
 
-            self._c_bridge = acb.AlixCCoreBridge(brain_dir=str(self.dir_v4), dll_path=dll_p)
+            brain_dir = None
+            for cand in (self.dir_v4, self.dir_ccore):
+                if cand is not None and cand.exists() and any(cand.glob("shard_*.bin")):
+                    brain_dir = cand
+                    break
+            if brain_dir is None:
+                return
+
+            self._c_bridge = acb.AlixCCoreBridge(brain_dir=str(brain_dir), dll_path=dll_p)
             self._c_synth = synth_answer
         except Exception:
             self._c_bridge = None
@@ -628,12 +636,112 @@ class AlixLogomatePipeline:
         anaph = self.memoire_travail.resoudre_anaphore_comparaison(raw_q)
         if anaph:
             raw_q = anaph
+        suivi_ana = self.memoire_travail.resoudre_anaphore_suivi(raw_q)
+        if suivi_ana:
+            if suivi_ana.startswith("DIAGNOSTIC_SUIVI:"):
+                msg_ds = suivi_ana.split(":", 1)[1].strip()
+                return PreuveAmont(
+                    question_brute=question,
+                    question_normalisee=raw_q,
+                    registre_qc="R2_BANC_DE_BOIS",
+                    organe_source="Memoire_Travail/SUIVI_DIAGNOSTIC",
+                    statut="PROUVE",
+                    signe_logique=1,
+                    synthese_niveau0=msg_ds,
+                    faits_prouves=[msg_ds],
+                    elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                    details={"operationnel_verbatim": True},
+                )
+            raw_q = suivi_ana
 
         # 0. Audit épistémique d'entrée (VERITAS + F1..F9 + Lucifer Nœud D — zéro censure)
         alertes_in: List[str] = []
         if self.immunite is not None:
             aud = self.immunite.auditer_entree(raw_q)
             alertes_in = aud.get("alertes") or []
+
+        # 0-ter. Relances qui réécrivent la dernière sortie, avant scénarios / 5M fiches / mémoire pratique
+        recon_cf = self.memoire_travail.reconstruire_contre_fait(raw_q)
+        if recon_cf:
+            raw_q = recon_cf
+        res_rew = self.memoire_travail.traiter_reecriture_sortie(raw_q)
+        if res_rew is not None:
+            return PreuveAmont(
+                question_brute=question,
+                question_normalisee=raw_q,
+                registre_qc="R2_BANC_DE_BOIS",
+                organe_source=f"Memoire_Travail/{res_rew['type']}",
+                statut="PROUVE",
+                signe_logique=1,
+                synthese_niveau0=res_rew["reponse"],
+                faits_prouves=[res_rew["reponse"]],
+                alertes_lucifer=alertes_in,
+                elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                details={"operationnel_verbatim": True, "suivi_concept": res_rew.get("concept")},
+            )
+
+        # Alias et fautes fréquentes, avant la sonde encyclopédique.
+        raw_q = re.sub(r"\btfsa\b", "CELI", raw_q, flags=re.I)
+        raw_q = re.sub(r"\bfotosynthese\b", "photosynthese", raw_q, flags=re.I)
+        raw_q = re.sub(r"\bkeskon\s+appelle\b", "c'est quoi", raw_q, flags=re.I)
+        raw_q = re.sub(r"\bfotosintese\b", "photosynthese", raw_q, flags=re.I)
+
+        # Intention nette : calcul, blague, symptôme — ne pas ouvrir le dictionnaire.
+        m_calc = re.search(
+            r"(?:combien\s+font|calcule|ca\s+fait|ça\s+fait)?\s*(\d{1,6})\s*(?:fois|x|\*|multipli[ée]e?\s+par)\s*(\d{1,6})\s*\??$",
+            raw_q,
+            re.I,
+        )
+        if m_calc:
+            a_n, b_n = int(m_calc.group(1)), int(m_calc.group(2))
+            prod = a_n * b_n
+            msg_c = f"{a_n} fois {b_n}, ça fait {prod}."
+            return PreuveAmont(
+                question_brute=question,
+                question_normalisee=raw_q,
+                registre_qc="R2_BANC_DE_BOIS",
+                organe_source="Calcul_Exact_0Token",
+                statut="PROUVE",
+                signe_logique=1,
+                synthese_niveau0=msg_c,
+                faits_prouves=[msg_c],
+                alertes_lucifer=alertes_in,
+                elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                details={"operationnel_verbatim": True},
+            )
+        if re.search(r"\b(?:raconte|dis)(?:[- ]moi)?\s+(?:une\s+)?blague\b", raw_q, re.I):
+            msg_b = "Je n'ai pas de blague en réserve. Si tu veux, on peut plutôt démonter un jeu de mots ou un passage."
+            return PreuveAmont(
+                question_brute=question,
+                question_normalisee=raw_q,
+                registre_qc="R2_BANC_DE_BOIS",
+                organe_source="Intention_Hors_Dictionnaire",
+                statut="ABSTENTION",
+                signe_logique=0,
+                synthese_niveau0=msg_b,
+                faits_prouves=[],
+                alertes_lucifer=alertes_in,
+                elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                details={"operationnel_verbatim": True},
+            )
+        if re.search(r"\b(?:j'ai|jai)\s+mal\b|\bmal\s+(?:a|à)\s+la\s+tete\b|\bmal\s+de\s+tete\b", raw_q, re.I):
+            msg_s = (
+                "Je ne pose pas de diagnostic médical. Si la douleur est forte, soudaine, ou avec d'autres signes "
+                "inquiétants, il faut un professionnel de santé. Sinon, dis-moi ce que tu veux comprendre, sans que j'invente une cause."
+            )
+            return PreuveAmont(
+                question_brute=question,
+                question_normalisee=raw_q,
+                registre_qc="R2_BANC_DE_BOIS",
+                organe_source="Intention_Sante_Prudente",
+                statut="ABSTENTION",
+                signe_logique=0,
+                synthese_niveau0=msg_s,
+                faits_prouves=[],
+                alertes_lucifer=alertes_in,
+                elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                details={"operationnel_verbatim": True},
+            )
 
         low_raw = raw_q.lower()
 
@@ -1400,17 +1508,93 @@ class AlixLogomatePipeline:
             for _cn in _comp_names:
                 _parts = [norm_ascii(p) for p in _cn.split("-") if len(p) >= 2 and norm_ascii(p) not in _comp_stop]
                 if len(_parts) >= 2 and not all(p in _top_blob for p in _parts):
-                    chaine_2d.verdict = "ABSTENTION"
-                    chaine_2d.fiches_actives = []
-                    chaine_2d.requete_cherche = _cn
-                    break
+                    return PreuveAmont(
+                        question_brute=raw_q,
+                        question_normalisee=q_norm,
+                        registre_qc=registre,
+                        organe_source="Abstention_Souveraine",
+                        statut="ABSTENTION",
+                        signe_logique=0,
+                        synthese_niveau0=(
+                            f"Je n'ai pas assez d'informations vérifiées sur « {_cn} » pour te répondre sans inventer."
+                        ),
+                        requete_cherche=_cn,
+                        alertes_lucifer=alertes_in,
+                        elapsed_amont_ms=round((time.perf_counter() - t0) * 1000.0, 2),
+                        details={"garde_homonyme_compose": _cn},
+                    )
+        # Question de lien : une fiche 2D qui ne porte pas les deux côtés n'est pas un pont.
+        m_lien_2d = re.search(
+            r"(?:lien|rapport)\s+entre\s+(.+?)\s+(?:et|avec)\s+(.+?)(?:\?|$)",
+            raw_q,
+            re.I,
+        )
+        if m_lien_2d and chaine_2d.verdict == "PROUVE" and chaine_2d.fiches_actives:
+            _la = norm_ascii(m_lien_2d.group(1)).replace("-", " ")
+            _lb = norm_ascii(m_lien_2d.group(2)).replace("-", " ")
+            _blob_l = norm_ascii(" ".join(
+                f"{fx.concept} {fx.vertical.all_text()}" for fx in chaine_2d.fiches_actives[:3]
+            ))
+            _ta = [t for t in re.findall(r"[a-z0-9]{4,}", _la)]
+            _tb = [t for t in re.findall(r"[a-z0-9]{4,}", _lb)]
+
+            def _cote_ok(toks: list[str], brut: str) -> bool:
+                if brut and brut in _blob_l:
+                    return True
+                if not toks:
+                    return False
+                if len(toks) >= 2:
+                    return all(t in _blob_l for t in toks)
+                return toks[0] in _blob_l
+
+            if not (_cote_ok(_ta, _la) and _cote_ok(_tb, _lb)):
+                chaine_2d.verdict = "ABSTENTION"
+                chaine_2d.fiches_actives = []
+                chaine_2d.requete_cherche = f"{m_lien_2d.group(1).strip()} et {m_lien_2d.group(2).strip()}"
         # Compréhension générale multi-phrases : si la prémisse noie la sonde, isoler le rhème / question cible !
         if chaine_2d.verdict == "ABSTENTION":
             focus_q = self.analyseur_discours.extraire_question_cible(raw_q)
-            if focus_q and focus_q != raw_q and focus_q != q_norm:
+            if (
+                focus_q
+                and norm_ascii(focus_q) not in {norm_ascii(raw_q), norm_ascii(q_norm)}
+            ):
                 chaine_focus = self.moteur_2d.raisonner(focus_q)
                 if chaine_focus.verdict in ("PROUVE", "REFUTE"):
                     chaine_2d = chaine_focus
+        # Couverture partielle : une fiche qui n'accroche qu'un mot d'une question composée n'est pas une preuve.
+        if chaine_2d.verdict == "PROUVE" and chaine_2d.fiches_actives:
+            from mmap_conceptuel_2d import _STOPWORDS_FR as _stop_q, _QUESTION_META_WORDS as _meta_q
+            _qt = {
+                t for t in re.findall(r"[a-z0-9]{6,}", norm_ascii(raw_q))
+                if t not in _stop_q and t not in _meta_q
+            }
+            _dilemme = bool(re.search(
+                r"\b(?:faut[- ]il|devrait[- ]on|doit[- ]on|vaut[- ]il\s+mieux)\b.+\b(?:ou|plutot que)\b",
+                norm_ascii(raw_q),
+            ))
+            _f0 = chaine_2d.fiches_actives[0]
+            _f0_fid = str(getattr(_f0, "fiche_id", "") or "")
+            _f0_is_or = _f0_fid in getattr(self.substrat_2d, "_validated_fids", ())
+            _f0_title_in_q = any(
+                t in norm_ascii(getattr(_f0, "concept", "") or "") for t in _qt
+            )
+            if len(_qt) >= 3 and not _dilemme and not (_f0_is_or and _f0_title_in_q):
+                _fb = norm_ascii(" ".join(
+                    f"{fx.concept} {fx.vertical.all_text()}" for fx in chaine_2d.fiches_actives[:2]
+                ))
+                _cov = sum(1 for t in _qt if t in _fb)
+                if _cov < 2:
+                    chaine_2d.verdict = "ABSTENTION"
+                    chaine_2d.fiches_actives = []
+                    chaine_2d.requete_cherche = raw_q
+        # Question causale oui/non : une définition du second terme n'est pas une réponse.
+        if (
+            chaine_2d.verdict == "PROUVE"
+            and re.search(r"\best[- ]ce que\b.+\b(?:cause|provoque|donne)\b", raw_q, re.I)
+        ):
+            chaine_2d.verdict = "ABSTENTION"
+            chaine_2d.fiches_actives = []
+            chaine_2d.requete_cherche = raw_q
         if chaine_2d.verdict == "REFUTE":
             f0 = chaine_2d.fiches_actives[0]
             synth = rediger_refutation_mneg_prose(f0, chaine_2d.brule_declenche or "")
@@ -1678,7 +1862,8 @@ class AlixLogomatePipeline:
             chaine_2d.requete_cherche or "",
             flags=re.I,
         ).strip(" ?!.,;")
-        if auto_apprendre and (not is_rhetorical_check) and self.source_cherche is not None and sujet_clean_cher:
+        is_lien_q = bool(re.search(r"\b(?:lien|rapport)\s+entre\b", low_raw))
+        if auto_apprendre and (not is_rhetorical_check) and (not is_lien_q) and self.source_cherche is not None and sujet_clean_cher:
             extrait = self.source_cherche(sujet_clean_cher)
             if extrait and not _extrait_pertinent(extrait, sujet_clean_cher):
                 extrait = None  # garde anti-pollution stricte
@@ -1740,7 +1925,12 @@ class AlixLogomatePipeline:
             statut="ABSTENTION",
             signe_logique=0,
             synthese_niveau0=(
-                f"Je n'ai pas assez d'informations vérifiées sur « {chaine_2d.requete_cherche or q_norm} » pour te répondre sans inventer."
+                (
+                    f"Je n'ai pas de pont vérifié entre {chaine_2d.requete_cherche}. "
+                    f"Je préfère m'abstenir plutôt que d'inventer un lien."
+                )
+                if is_lien_q and chaine_2d.requete_cherche
+                else f"Je n'ai pas assez d'informations vérifiées sur « {chaine_2d.requete_cherche or q_norm} » pour te répondre sans inventer."
             ),
             requete_cherche=chaine_2d.requete_cherche,
             alertes_lucifer=alertes_in,

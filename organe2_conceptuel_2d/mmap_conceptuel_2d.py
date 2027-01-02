@@ -94,6 +94,38 @@ _QUESTION_META_WORDS = frozenset({
 })
 
 
+_RE_EN_BRUT = re.compile(
+    r"\b(?:the|with|from|that|this|which|their|there|between|during|through|however|because|"
+    r"where|were|have|been|into|are|was|and|for|its|is|of|an|or|qualification|internationally|"
+    r"recognized|language|destined|foreigners|fluency|certificate)\b",
+    re.I,
+)
+_RE_IT_BRUT = re.compile(
+    r"\b(?:della|delle|degli|nella|certificato|lingua|stranieri|qualificazione|"
+    r"ensaio|olhar|vivencia|brasileira|brasileiro|tambem|isso|pelo|pela|uma|dos|das)\b",
+    re.I,
+)
+_RE_FR_BRUT = re.compile(
+    r"\b(?:le|la|les|des|du|un|une|est|sont|dans|pour|par|avec|qui|que|sur|compte|epargne|impot|libre)\b|"
+    r"[éèêàùçôîû]",
+    re.I,
+)
+
+
+def _texte_anglais_brut(txt: str) -> bool:
+    """Vrai si le texte est surtout anglais ou italien, pas une fiche française."""
+    s = txt or ""
+    mots = re.findall(r"[A-Za-z]{2,}", s)
+    if len(mots) < 6:
+        return False
+    en_hits = len(_RE_EN_BRUT.findall(s)) + len(_RE_IT_BRUT.findall(s))
+    fr_hits = len(_RE_FR_BRUT.findall(s))
+    has_fr_accent = bool(re.search(r"[éèêëàâîïôùûçœ]", s, re.I))
+    if has_fr_accent and fr_hits >= en_hits:
+        return False
+    return en_hits >= 3 and en_hits > fr_hits
+
+
 def extract_content_tokens(txt: str) -> set[str]:
     """Tokens normalisés + racines simples (tolérant au pluriel et au québécois tapé vite)."""
     toks = re.findall(r"[a-z0-9_-]{2,}", norm_ascii(txt))
@@ -934,7 +966,7 @@ class SubstratConceptuelMmap:
             if any(c.isdigit() for c in w) and any(c.isalpha() for c in w)
             and w not in {"nvme", "http2", "utf8", "utf-8", "x86", "l1", "l2", "l3", "c99", "2d", "3d", "v4", "v5", "v17", "2f", "mp4", "h2o", "co2", "2fa", "th117", "th53", "th55"}
         ]
-        is_def_q = bool(re.match(r"^(?:c'est quoi|cest quoi|qu'est-ce que|explique|definition|difference)\b", qa))
+        is_def_q = bool(re.match(r"^(?:c'est quoi|c est quoi|cest quoi|qu'est-ce que|qu est ce que|explique|definition|difference)\b", qa))
 
         cand_votes: dict[str, int] = collections.defaultdict(int)
 
@@ -1102,7 +1134,7 @@ class SubstratConceptuelMmap:
                 or (len(c_toks) >= 2 and concept_ratio >= 0.60 and c_spec_hits >= 1)
                 or ((tier == "OR" or f.validations_reelles >= 1) and spec_cl_hits >= 1 and (phrase_hits >= 0.90 or v_sim >= 0.40))
                 or (spec_cl_hits >= 2 and v_sim >= 0.50)
-                or (bool(rarest_focus_toks & c_toks) and concept_ratio >= 0.34)
+                or (bool(rarest_focus_toks & c_toks) and concept_ratio >= 0.30)
             )
             if not anchored:
                 continue
@@ -1161,7 +1193,127 @@ class SubstratConceptuelMmap:
                 ))
 
         scored.sort(key=lambda x: -x[0])
-        return [item for _, item in scored[:top_k]]
+        scored = self._rerank_homonymes_or(qa, focus_toks, scored, is_def_q=is_def_q)
+        return scored[:top_k]
+
+    def _rerank_homonymes_or(
+        self,
+        qa: str,
+        focus_toks: set[str],
+        scored: list,
+        is_def_q: bool = False,
+    ) -> list:
+        """La fiche gagnante doit couvrir les mots distinctifs de la question ; à couverture égale, l'OR passe devant."""
+        if not scored:
+            return scored
+        if not focus_toks:
+            return [item for _sc, item in scored]
+
+        _disamb = {
+            "italien": ("italien", "italienne", "italiana", "certificat", "certificato", "italian language", "lingua italiana"),
+            "italienne": ("italien", "italienne", "italiana", "certificat", "certificato", "italian language"),
+            "langue": ("langue", "language", "lingua", "certificat"),
+            "certificat": ("certificat", "certificate", "certificato", "qualification"),
+            "tfsa": ("tfsa", "celi", "epargne", "impot"),
+            "planete": ("planete", "planet", "astre"),
+            "langage": ("langage", "programmation", "informatique", "language"),
+        }
+
+        def _fiche_txt(item: dict) -> str:
+            f = item["fiche"]
+            vert = getattr(f, "vertical", None)
+            return norm_ascii(
+                f"{getattr(f, 'concept', '')} {' '.join(getattr(f, 'champ_lexical', None) or [])} "
+                f"{vert.all_text() if vert is not None else ''}"
+            )
+
+        def _couvre(blob: str, tok: str) -> bool:
+            if tok in blob:
+                return True
+            alts = _disamb.get(tok)
+            if alts:
+                return any(alt in blob for alt in alts)
+            if len(tok) >= 8:
+                return bool(re.search(rf"\b{re.escape(tok[:7])}", blob))
+            if len(tok) >= 6:
+                return bool(re.search(rf"\b{re.escape(tok[:6])}", blob))
+            return False
+
+        _RE_PAREN_HOMONYME = re.compile(
+            r"\((roman|film|serie|album|chanson|groupe|jeu\s+video|comics|bande\s+dessinee|manga|"
+            r"commune|riviere|patronyme|prenom|homonymie|journal|magazine|entreprise|navire|piece\s+de\s+theatre)\b",
+            re.I,
+        )
+
+        # Dédoublonner les formes singulier/pluriel générées par extract_content_tokens (ex. 'discours' + 'discour')
+        dedup_focus = {
+            t for t in focus_toks
+            if not (len(t) >= 4 and (f"{t}s" in focus_toks or f"{t}x" in focus_toks))
+        } or set(focus_toks)
+        idf_map = {t: (float(self._token_idf(t)) if hasattr(self, "_token_idf") else 1.0) for t in dedup_focus}
+        max_idf = max(idf_map.values(), default=1.0)
+        rarest_toks = {t for t, v in idf_map.items() if v >= max(8.0, max_idf - 1.5)}
+
+        def _couverture_idf(item: dict) -> tuple[float, int, bool]:
+            f = item["fiche"]
+            title_n = norm_ascii(getattr(f, "concept", "") or "")
+            blob = _fiche_txt(item)
+            cnt = 0
+            w_sum = 0.0
+            hits_rare_title = False
+            for t in dedup_focus:
+                if _couvre(blob, t):
+                    cnt += 1
+                    idf_w = idf_map.get(t, 1.0)
+                    # Bonus si le terme distinctif est directement dans le titre du concept (ex. "Structure concessive" vs "Analyse du discours")
+                    if _couvre(title_n, t):
+                        if t in rarest_toks:
+                            idf_w *= 2.10
+                            hits_rare_title = True
+                        else:
+                            idf_w *= 1.45
+                    w_sum += idf_w
+            # Une fiche OR qui porte le terme le plus rare de la question dans son titre (ex. "Chiralité", "Structure concessive")
+            # a une autorité encyclopédique prioritaire face aux articles satellites ou domaines génériques.
+            if item.get("tier") == "OR" and hits_rare_title:
+                w_sum += 0.55 * max_idf
+            # Pénaliser un homonyme Wikipédia typé (ex. "Contrepoint (roman)") quand la question ne demande pas ce type d'œuvre
+            m_par = _RE_PAREN_HOMONYME.search(title_n)
+            if m_par and m_par.group(1).lower() not in qa:
+                w_sum -= 5.0
+            return round(w_sum, 3), cnt, hits_rare_title
+
+        q_fr = bool(re.search(r"\b(?:c'est|c est|quoi|qu'est|qu est|explique|comment|pourquoi|quel|quelle|lien|qui)\b", qa))
+        ranked = []
+        for sc, item in scored:
+            w_cov, cnt_cov, rare_t = _couverture_idf(item)
+            ranked.append((cnt_cov, w_cov, 1 if item.get("tier") == "OR" else 0, sc, item, rare_t))
+        # Tri par poids IDF couvert (avec titre), puis couverture, puis OR, puis score
+        ranked.sort(key=lambda x: (-round(x[1], 1), -x[0], -x[2], -x[3]))
+
+        best_cnt = max(r[0] for r in ranked)
+        # Si la question a plusieurs mots distinctifs, privilégier >= 2 mots couverts SAUF fiche OR portant le terme focal rare en titre
+        if len(dedup_focus) >= 2 and best_cnt >= 2:
+            def _garde_haut(row: tuple) -> bool:
+                return row[0] >= 2 or (row[2] == 1 and row[5])
+            ranked = [row for row in ranked if _garde_haut(row)] + [row for row in ranked if not _garde_haut(row)]
+            # Ré-ordonner le groupe de tête par poids IDF + OR pour ne pas sacrifier une fiche OR rare
+            n_top = sum(1 for row in ranked if _garde_haut(row))
+            if n_top > 1:
+                ranked[:n_top] = sorted(ranked[:n_top], key=lambda x: (-round(x[1], 1), -x[0], -x[2], -x[3]))
+
+        # À couverture égale, une question française préfère une fiche française.
+        if q_fr:
+            top_item = ranked[0][4]
+            if _texte_anglais_brut(_fiche_txt(top_item)):
+                fr_same = [
+                    row for row in ranked
+                    if row[0] == ranked[0][0] and not _texte_anglais_brut(_fiche_txt(row[4]))
+                ]
+                if fr_same:
+                    ranked = fr_same + [row for row in ranked if row not in fr_same]
+
+        return [item for _cnt, _w, _or, _sc, item, _rt in ranked]
 
     @staticmethod
     def _brule_polarity_ok(qa: str, q_toks: set[str], btxt: str) -> tuple[bool, set[str]]:

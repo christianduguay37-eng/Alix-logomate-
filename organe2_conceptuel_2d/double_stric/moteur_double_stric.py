@@ -333,6 +333,13 @@ class MoteurDoubleSTRIC:
             and eval_1.classe_erreur not in ("ERR_CONTEXTE_DOMINE_FOCUS", "ERR_HOMONYME_STOPWORD", "ERR_FUITE_TECHNIQUE_PROSE")
             and (fid_cur not in banned_fids)
         )
+        verbatim = bool(
+            isinstance(getattr(preuve, "details", None), dict)
+            and preuve.details.get("operationnel_verbatim")
+        )
+        if verbatim:
+            verdict_o3 = True
+            verdict_o4 = True
 
         passes = 1
         recycle_declenche = False
@@ -438,7 +445,7 @@ class MoteurDoubleSTRIC:
             focus_toks=focus_toks,
             has_conflict=(statut_cur == "CONFLIT_PLURALISTE"),
         )
-        if zero_type and zero_type.get("question_coupe") and statut_cur == "ABSTENTION":
+        if (not verbatim) and zero_type and zero_type.get("question_coupe") and statut_cur == "ABSTENTION":
             qc = zero_type["question_coupe"]
             if qc not in rep_cur and zero_type["zero_type"] != "ABST_NEANT":
                 rep_cur = rep_cur.rstrip() + " " + qc

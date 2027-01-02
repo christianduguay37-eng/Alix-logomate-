@@ -505,13 +505,25 @@ class PontRaisonnementAutonome:
             a, b = m_rel.group(1).strip(), m_rel.group(2).strip()
             path = self.graphe.trouver_pont(a, b, max_hops=3)
             if path:
-                return {
-                    "mode": "CERVEAU_AUTONOME/PONT_MULTISAUT",
-                    "statut_pipeline": "PROUVE",
-                    "signe_logique": 1,
-                    "synthese": rediger_pont_prose(a, b, path),
-                    "faits": [f"{s} --[{r}]--> {o}" for s, r, o, _ in path],
-                }
+                faits_p = [f"{s} --[{r}]--> {o}" for s, r, o, _ in path]
+                blob_p = norm_ascii(" ".join(faits_p))
+                toks_a = [t for t in re.findall(r"[a-z0-9]{4,}", norm_ascii(a).replace("-", " "))]
+                toks_b = [t for t in re.findall(r"[a-z0-9]{4,}", norm_ascii(b).replace("-", " "))]
+                ok_a = (not toks_a) or any(t in blob_p for t in toks_a)
+                ok_b = (not toks_b) or any(t in blob_p for t in toks_b)
+                # Un concept composé (thermo-économie) exige son token distinctif, pas seulement le préfixe
+                if len(toks_a) >= 2:
+                    ok_a = all(t in blob_p for t in toks_a) or any(len(t) >= 7 and t in blob_p for t in toks_a)
+                if len(toks_b) >= 2:
+                    ok_b = all(t in blob_p for t in toks_b) or any(len(t) >= 7 and t in blob_p for t in toks_b)
+                if ok_a and ok_b:
+                    return {
+                        "mode": "CERVEAU_AUTONOME/PONT_MULTISAUT",
+                        "statut_pipeline": "PROUVE",
+                        "signe_logique": 1,
+                        "synthese": rediger_pont_prose(a, b, path),
+                        "faits": faits_p,
+                    }
 
         # 3. Mouvement → (AVANCER / PRÉVOIR : "que cause X ?", "quels sont les effets de X ?")
         m_fwd = re.match(

@@ -20,6 +20,8 @@ Deux capacités clés qui transforment le dialogue quotidien avec Alix :
            * « C'est quoi le piège ? » / « Qu'est-ce qu'il faut éviter ? » -> règles brûlées `M-` du sujet actif
            * « Va plus loin » / « Et pourquoi ça ? » -> déterminants CDDI + liens horizontaux profonds
            * « Et par rapport à X ? » / « Compare ça avec X » -> réécrit l'anaphore en « Quelle est la différence entre <sujet> et X ? »
+           * « Fais-le plus court » / « Change X pour Y » -> réécrit la dernière sortie, sans relancer les 5M fiches
+           * « Et si les phares s'allumaient pas ? » -> reconstruit le diagnostic précédent avec le fait inversé
 """
 
 from __future__ import annotations
@@ -46,6 +48,7 @@ class MemoireTravailConversation:
         self.dernier_organe: Optional[str] = None
         self.derniere_reponse: Optional[str] = None
         self.derniere_question: Optional[str] = None
+        self.concepts_recents: List[str] = []
 
     def enregistrer_tour(
         self,
@@ -64,9 +67,23 @@ class MemoireTravailConversation:
             fiche = chaine.fiches_actives[0]
             concept = fiche.concept
 
+        if concept is None:
+            # Garder le sujet même hors fiche 2D (diagnostic, pont, compétence).
+            q_toks = [
+                t for t in re.findall(r"[a-z0-9]{3,}", norm_ascii(question))
+                if t not in {"quoi", "cest", "est", "les", "des", "une", "pour", "dans", "avec", "quel", "quelle"}
+            ]
+            if q_toks and statut == "PROUVE":
+                concept = q_toks[0] if len(q_toks) == 1 else " ".join(q_toks[:3])
+
         if concept is not None:
             self.dernier_concept = concept
-            self.derniere_fiche = fiche
+            if fiche is not None:
+                self.derniere_fiche = fiche
+            court = re.sub(r"\s*\([^)]*\)", "", concept).strip() or concept
+            if court and (not self.concepts_recents or norm_ascii(self.concepts_recents[-1]) != norm_ascii(court)):
+                self.concepts_recents.append(court)
+                self.concepts_recents = self.concepts_recents[-4:]
         elif statut == "PROUVE" and organe_source.startswith(("Competence_Operationnelle/", "Moteur_Scenarios/", "Memoire_Procedurale_Mmap/")):
             # Garde l'ancrage sur le sujet opérationnel récent sans écraser une fiche conceptuelle riche si vide
             pass
@@ -99,8 +116,151 @@ class MemoireTravailConversation:
                 return f"Quelle est la différence entre {base_court} et {cible} ?"
         return None
 
+    def resoudre_anaphore_suivi(self, question: str) -> Optional[str]:
+        """Réécrit « lequel est mieux », « le lien entre les deux », « donc c'est X » avec les sujets encore actifs."""
+        raw = (question or "").strip()
+        qa = norm_ascii(raw)
+        if re.match(r"^(?:et\s+)?(?:quel\s+est\s+)?(?:le\s+)?lien\s+entre\s+les\s+deux\s*[?.!]*$", qa):
+            if len(self.concepts_recents) >= 2:
+                a, b = self.concepts_recents[-2], self.concepts_recents[-1]
+                return f"Quel est le lien entre {a} et {b} ?"
+        if re.match(r"^(?:lequel|laquelle)\s+(?:est\s+)?(?:le\s+|la\s+)?(?:mieux|meilleur|meilleure)(?:\s+pour\s+moi)?\s*[?.!]*$", qa):
+            if len(self.concepts_recents) >= 2:
+                a, b = self.concepts_recents[-2], self.concepts_recents[-1]
+                return f"Quelle est la différence entre {a} et {b} ?"
+        if re.match(r"^(?:donc\s+)?(?:c'est|c est|cest)\s+(?:la\s+|le\s+|l')?(.+?)\s*[?.!]*$", qa):
+            last_org = self.dernier_organe or ""
+            if "DIAGNOSTIC" in last_org.upper() or re.search(r"\b(?:demarre|phares|batterie|panne)\b", norm_ascii(self.derniere_question or "")):
+                cible = re.match(r"^(?:donc\s+)?(?:c'est|c est|cest)\s+(?:la\s+|le\s+|l')?(.+?)\s*[?.!]*$", qa)
+                nom = (cible.group(1) if cible else "").strip()
+                last_rep = self.derniere_reponse or ""
+                if nom and nom in norm_ascii(last_rep):
+                    if re.search(rf"ecarter\s+{re.escape(nom)}|{re.escape(nom)}.{{0,40}}ecart", norm_ascii(last_rep)):
+                        return (
+                            f"DIAGNOSTIC_SUIVI: Non. Dans le diagnostic précédent, {nom} était écartée "
+                            f"parce que les signes encore intacts ne collent pas avec cette cause."
+                        )
+                    return (
+                        f"DIAGNOSTIC_SUIVI: {nom.capitalize()} reste une piste crédible dans le diagnostic précédent, "
+                        f"parmi les causes encore ouvertes. Ce n'est pas encore une preuve unique."
+                    )
+        return None
+
+    def reconstruire_contre_fait(self, question: str) -> Optional[str]:
+        """Si le tour précédent était un diagnostic et qu'on inverse un fait intact, réécrit la question d'origine."""
+        last_q = (self.derniere_question or "").strip()
+        if not last_q:
+            return None
+        last_n = norm_ascii(last_q)
+        if not re.search(r"\b(?:demarre|marche|fonctionne|allume|repond|charge)\w*\s+pas\b", last_n):
+            return None
+        qa = norm_ascii(question)
+        if len(qa) > 90:
+            return None
+        m = re.match(
+            r"^(?:et\s+)?si\s+(?:les?\s+|la\s+|l')?([a-z0-9' -]{2,30}?)\s+"
+            r"(?:ne\s+|n')?(?:s[' ]?)?(?:allum\w*|fonctionn\w*|march\w*|repond\w*)\s+pas\s*$",
+            qa,
+        )
+        if not m:
+            return None
+        cible = re.sub(r"\s+", " ", m.group(1)).strip(" '")
+        if len(cible) < 3 or cible not in last_n:
+            return None
+        flipped = re.sub(
+            rf"\b(?:mais|pourtant|cependant|alors\s+que)\s+(?:les?\s+|la\s+|l')?{re.escape(cible)}\s+"
+            rf"(?:fonctionnent|fonctionne|s'allument|s'allume|marchent|marche|repondent|repond)\b",
+            f"et les {cible} ne fonctionnent pas",
+            last_q,
+            count=1,
+            flags=re.I,
+        )
+        if flipped == last_q:
+            flipped = re.sub(
+                rf"\b(?:les?\s+|la\s+|l')?{re.escape(cible)}\s+"
+                rf"(?:fonctionnent|fonctionne|s'allument|s'allume|marchent|marche)\b",
+                f"les {cible} ne fonctionnent pas",
+                last_q,
+                count=1,
+                flags=re.I,
+            )
+        if flipped == last_q:
+            return None
+        if "cause" not in norm_ascii(flipped) and "pourquoi" not in norm_ascii(flipped):
+            flipped = flipped.rstrip(" ?!.") + ", quelle est la cause ?"
+        return flipped
+
+    def traiter_reecriture_sortie(self, question: str) -> Optional[Dict[str, Any]]:
+        """Réécrit la dernière réponse (plus court, substitution) sans relancer la mémoire encyclopédique."""
+        last = (self.derniere_reponse or "").strip()
+        if not last:
+            return None
+        raw = (question or "").strip()
+        qa = norm_ascii(raw)
+        if not qa or len(qa) > 90:
+            return None
+        jours = ("lundi", "mardi", "mercredi", "jeudi", "vendredi", "samedi", "dimanche")
+        m_jour = re.match(r"^(?:et\s+)?(?:pour|a|le)\s+(lundi|mardi|mercredi|jeudi|vendredi|samedi|dimanche)\s*$", qa)
+        if m_jour and ("objet" in norm_ascii(last) or "reunion" in norm_ascii(last) or "rendez-vous" in norm_ascii(last)):
+            dst = m_jour.group(1)
+            presents = [j for j in jours if _contient_mot(last, j)]
+            src = presents[-1] if presents else ""
+            if src and src != dst:
+                nouveau = _remplacer_mot(last, src, dst)
+                if nouveau != last:
+                    return {
+                        "type": "SUIVI_SUBSTITUER",
+                        "concept": self.dernier_concept or "derniere_sortie",
+                        "reponse": nouveau,
+                    }
+
+        if re.match(
+            r"^(?:(?:fais|faites|rends|met)(?:[- ](?:le|la|ca|cela))?\s+)?"
+            r"(?:(?:une\s+)?version\s+)?"
+            r"(?:plus\s+court(?:e)?|en\s+plus\s+court|raccourci[st]?|abrege)"
+            r"(?:\s+(?:ca|cela|le|la|stp|svp))?[\s?!.]*$",
+            qa,
+        ) or re.match(
+            r"^(?:plus\s+court(?:e)?|raccourcis(?:[- ](?:ca|le|la))?|abrege(?:[- ](?:ca|le|la))?)[\s?!.]*$",
+            qa,
+        ):
+            court = _raccourcir_sortie(last)
+            if court:
+                return {
+                    "type": "SUIVI_RACCOURCIR",
+                    "concept": self.dernier_concept or "derniere_sortie",
+                    "reponse": court,
+                }
+
+        src = dst = ""
+        m_chg = re.match(
+            r"^(?:change|remplace|mets|met)\s+(.+?)\s+(?:pour|par|avec|en)\s+(.+?)\s*$",
+            qa,
+        )
+        m_lieu = re.match(
+            r"^(?:mets|met|remplace)\s+(.+?)\s+(?:au\s+lieu\s+de|a\s+la\s+place\s+de)\s+(.+?)\s*$",
+            qa,
+        )
+        if m_lieu:
+            dst, src = m_lieu.group(1).strip(" ?!.,;"), m_lieu.group(2).strip(" ?!.,;")
+        elif m_chg:
+            src, dst = m_chg.group(1).strip(" ?!.,;"), m_chg.group(2).strip(" ?!.,;")
+        if src and dst and src != dst and 1 < len(src) <= 40 and 1 < len(dst) <= 40:
+            if _contient_mot(last, src):
+                nouveau = _remplacer_mot(last, src, dst)
+                if nouveau != last:
+                    return {
+                        "type": "SUIVI_SUBSTITUER",
+                        "concept": self.dernier_concept or "derniere_sortie",
+                        "reponse": nouveau,
+                    }
+        return None
+
     def traiter_relance_suivi(self, question: str) -> Optional[Dict[str, Any]]:
         """Traite directement les relances courtes sur le dernier concept actif (plus simple, exemple, piège, aller plus loin)."""
+        rew = self.traiter_reecriture_sortie(question)
+        if rew is not None:
+            return rew
         if self.derniere_fiche is None or not self.dernier_concept:
             return None
         qa = norm_ascii(question)
@@ -180,6 +340,81 @@ class MemoireTravailConversation:
                 return {"type": "SUIVI_APPROFONDIR", "concept": suj, "reponse": " ".join(parts)}
 
         return None
+
+
+def _contient_mot(texte: str, mot: str) -> bool:
+    blob = norm_ascii(texte)
+    cible = norm_ascii(mot)
+    if not blob or not cible:
+        return False
+    return re.search(rf"(?<![a-z0-9]){re.escape(cible)}(?![a-z0-9])", blob) is not None
+
+
+def _remplacer_mot(texte: str, src: str, dst: str) -> str:
+    """Remplace un mot entier en conservant la casse locale (Jeudi -> Vendredi, jeudi -> vendredi)."""
+    src_n = norm_ascii(src)
+    dst_n = (dst or "").strip()
+    if not src_n or not dst_n:
+        return texte
+
+    def _repl(m: re.Match) -> str:
+        brut = m.group(0)
+        if brut.isupper():
+            return dst_n.upper()
+        if brut[:1].isupper():
+            return dst_n[:1].upper() + dst_n[1:]
+        return dst_n[:1].lower() + dst_n[1:] if dst_n else dst_n
+
+    return re.sub(rf"(?i)(?<![A-Za-zÀ-ÿ0-9]){re.escape(src)}(?![A-Za-zÀ-ÿ0-9])", _repl, texte)
+
+
+def _raccourcir_sortie(texte: str) -> str:
+    t = (texte or "").strip()
+    t = re.sub(
+        r"\n*(?:Veux-tu préciser|J'ai gardé ce (?:texte|passage) en mémoire).*$",
+        "",
+        t,
+        flags=re.I | re.S,
+    ).strip()
+    if not t:
+        return t
+
+    low = t.lower()
+    if low.startswith("objet :") or "\nbonjour" in low:
+        lignes = [ln.rstrip() for ln in t.splitlines()]
+        objet = next((ln for ln in lignes if ln.lower().startswith("objet :")), "")
+        salut = next((ln for ln in lignes if re.match(r"^bonjour\b", ln, re.I)), "Bonjour [Nom],")
+        corps = []
+        vu_salut = False
+        for ln in lignes:
+            if re.match(r"^bonjour\b", ln, re.I):
+                vu_salut = True
+                continue
+            if not vu_salut or not ln.strip():
+                continue
+            if re.match(r"^(cordialement|merci beaucoup|salutations)\b", ln, re.I):
+                break
+            corps.append(ln.strip())
+        premiere = ""
+        if corps:
+            phrases = re.split(r"(?<=[.!?])\s+", " ".join(corps))
+            premiere = phrases[0].strip()
+        fin = "Cordialement,\n[Votre nom]"
+        if re.search(r"merci beaucoup", t, re.I) and "[Ton nom]" in t:
+            fin = "Merci beaucoup,\n[Ton nom]"
+        blocs = [b for b in (objet, "", salut, "", premiere, "", fin) if b is not None]
+        return "\n".join(blocs).strip()
+
+    propre = re.sub(r"\s+", " ", t).strip()
+    phrases = [p.strip() for p in re.split(r"(?<=[.!?])\s+", propre) if p.strip()]
+    if not phrases:
+        return propre
+    court = phrases[0]
+    if len(phrases) > 1 and len(court) < 140:
+        court = (court + " " + phrases[1]).strip()
+    if len(court) > 280:
+        court = phrases[0]
+    return court
 
 
 # ==============================================================================

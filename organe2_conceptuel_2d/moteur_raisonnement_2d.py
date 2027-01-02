@@ -324,11 +324,26 @@ class MoteurRaisonnement2D:
                     def _pick_best_side(side_txt: str) -> Optional[FicheConcept2D]:
                         sn = norm_ascii(side_txt)
                         cands_s = self.substrat.sonder_top_k(side_txt, echelle_hint=None, top_k=6, seuil=0.45)
-                        # Prioriser un titre exact ou quasi-exact (ex. "Virus" plutôt que "Vers" !)
+                        side_toks = {t for t in re.findall(r"[a-z0-9]{3,}", sn) if t not in {"celi", "reer"}}
+                        # Un titre exact trop court peut être un homonyme : garder d'abord la fiche qui couvre les mots distinctifs.
+                        def _side_cov(h: dict) -> int:
+                            blob = norm_ascii(f"{h['fiche'].concept} {h['fiche'].vertical.all_text()}")
+                            return sum(1 for t in extract_content_tokens(side_txt) if t in blob)
+                        if cands_s:
+                            cands_s = sorted(cands_s, key=lambda h: (-_side_cov(h), 0 if h.get("tier") == "OR" else 1, -float(h.get("score") or 0)))
+                        if not side_toks:
+                            for h in cands_s:
+                                cn_or = norm_ascii(h["fiche"].concept)
+                                if h.get("tier") == "OR" and (cn_or == sn or cn_or.startswith(sn + " ") or cn_or.startswith(sn + " (")):
+                                    return h["fiche"]
                         for h in cands_s:
                             cn = norm_ascii(h["fiche"].concept)
+                            if side_toks and not all(t in norm_ascii(f"{h['fiche'].concept} {h['fiche'].vertical.all_text()}") for t in side_toks):
+                                continue
                             if cn == sn or cn == sn.rstrip("s") or sn == cn.rstrip("s") or cn.startswith(sn + " ("):
                                 return h["fiche"]
+                        if cands_s and cands_s[0].get("tier") == "OR":
+                            return cands_s[0]["fiche"]
                         for h in cands_s:
                             if sn in norm_ascii(h["fiche"].concept):
                                 return h["fiche"]

@@ -87,6 +87,27 @@ def main() -> int:
         )
         check("12. Évaluateur détecte ERR_FUITE_TECHNIQUE_PROSE", r_leak.classe_erreur == "ERR_FUITE_TECHNIQUE_PROSE", r_leak.cause_racine)
 
+        r_op = ev.evaluer_candidat(
+            r"Liste les fichiers dans C:\Alix\alix-logomate\interface_simple",
+            '<OP_JSON>{"op":"list_dir"}</OP_JSON>',
+            statut="PROUVE", organe_source="Organe2_Action_PC",
+        )
+        check(
+            "12b. Évaluateur punit une fuite <OP_JSON> brute",
+            r_op.score_total <= 40 and r_op.classe_erreur == "ERR_HORS_SUJET_INTENTION",
+            f"{r_op.score_total}/100 | {r_op.classe_erreur}",
+        )
+        r_sym = ev.evaluer_candidat(
+            "Résous l'équation 3x - 7 = 14",
+            "[Calculateur_Symbolique_Exact | PROUVE_VALIDE] x = 7",
+            statut="PROUVE", organe_source="Logomate_V17/SymPy",
+        )
+        check(
+            "12c. Évaluateur punit une fuite Calculateur_Symbolique_Exact",
+            r_sym.score_total <= 40 and r_sym.classe_erreur == "ERR_HORS_SUJET_INTENTION",
+            f"{r_sym.score_total}/100 | {r_sym.classe_erreur}",
+        )
+
         # Correction humaine -> anti-récidive bloqué sur la question suivante
         corr = ev.enregistrer_correction_humaine(
             question_precedente="Quelle est la capitale de l'Australie ?",

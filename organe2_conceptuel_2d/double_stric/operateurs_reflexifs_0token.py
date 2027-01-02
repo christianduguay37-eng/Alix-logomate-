@@ -48,7 +48,10 @@ _RE_DOGME_CLOS = re.compile(
 )
 _RE_FUITE_TECHNIQUE = re.compile(
     r"(?:\bdimensions\s*=|\bd[eé]terminants\s*=|\bindicateurs\s*=|--\[[A-Z_]+\]-->|"
-    r"ECHELLE:\s*[A-Z]+\s*\|\s*CONTEXTE:|\{'[a-z_]+':)",
+    r"ECHELLE:\s*[A-Z]+\s*\|\s*CONTEXTE:|\{'[a-z_]+':|"
+    r"<\s*OP_JSON\s*>|Calculateur_Symbolique_Exact|"
+    r"PROC[EÉ]DURE\s*\[|R[eè]gle du Feu M-)",
+    re.I,
 )
 _RE_FICTIF_CODE = re.compile(
     r"\b([a-z]{4,})[-_]?(\d{2,4})\b",

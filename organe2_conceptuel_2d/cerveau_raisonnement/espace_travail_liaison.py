@@ -117,19 +117,20 @@ def _extraire_faits_utilisateur(texte: str) -> Tuple[List[Tuple[str, str, str, i
                 continue
 
         # 2. Observation négative ("le char ne démarre pas", "le réseau ne répond pas")
-        m_neg = re.search(
-            r"\b(?:(?:mes|mon|ma|les|la|le)\s+|l')?([a-z][a-z0-9 -]{2,26}?)\s+(?:ne\s+|n')?(?:demarre(?:nt)?|marche(?:nt)?|fonctionne(?:nt)?|repond(?:ent)?|allume(?:nt)?|charge(?:nt)?|tourne(?:nt)?|passe(?:nt)?)\s+pas\b",
+        hits_neg = list(re.finditer(
+            r"\b(?:(?:et|ou)\s+)?(?:(?:mes|mon|ma|les|la|le)\s+|l')?([a-z][a-z0-9 -]{2,26}?)\s+(?:ne\s+|n')?(?:demarre(?:nt)?|marche(?:nt)?|fonctionne(?:nt)?|repond(?:ent)?|allume(?:nt)?|charge(?:nt)?|tourne(?:nt)?|passe(?:nt)?)\s+pas\b",
             cl_low,
-        )
-        if m_neg:
-            ent = _norm_node(m_neg.group(1))
-            if ent:
-                neg_obs.append(ent)
-                continue
+        ))
+        if hits_neg:
+            for m_neg in hits_neg:
+                ent = _norm_node(m_neg.group(1))
+                if ent:
+                    neg_obs.append(ent)
+            continue
 
         # 3. Observation positive intacte ("les phares fonctionnent", "le ping passe", "le ventilateur fonctionne")
         m_pos = re.search(
-            r"\b(?:(?:mes|mon|ma|les|la|le)\s+|l')?([a-z][a-z0-9 -]{2,26}?)\s+(?:marche(?:nt)?|fonctionne(?:nt)?|allume(?:nt)?|passe(?:nt)?|repond(?:ent)?|tourne(?:nt)?|sont\s+(?:ok|bons?|allumes?|actifs?))\b",
+            r"\b(?:(?:et|ou)\s+)?(?:(?:mes|mon|ma|les|la|le)\s+|l')?([a-z][a-z0-9 -]{2,26}?)\s+(?:marche(?:nt)?|fonctionne(?:nt)?|allume(?:nt)?|passe(?:nt)?|repond(?:ent)?|tourne(?:nt)?|sont\s+(?:ok|bons?|allumes?|actifs?))\b",
             cl_low,
         )
         if m_pos and not re.search(r"\b(?:pas|jamais|aucun|rien)\b", cl_low):
@@ -366,7 +367,24 @@ class EspaceTravailLiaison:
                     if hit_intact:
                         eliminees.append((cname, f"ÉLIMINÉE car « {', '.join(hit_intact)} » fonctionne encore — {reason}"))
                     else:
-                        retenues.append((cname, reason))
+                        reason_live = reason
+                        failed_related = [n for n in neg_obs if n != symptome and any(imp in n or n in imp for imp in impacted)]
+                        if failed_related:
+                            reason_live = (
+                                f"« {', '.join(failed_related)} » ne fonctionne plus non plus, "
+                                f"donc cette cause redevient crédible"
+                            )
+                        elif (
+                            impacted == set()
+                            and not pos_obs
+                            and re.search(
+                                r"phares marchent|phares fonctionnent|batterie a du jus|12V sain|circuit électrique 12V",
+                                reason,
+                                re.I,
+                            )
+                        ):
+                            reason_live = "Reste possible, mais aucun signe intact ne l'écarte ni ne la confirme"
+                        retenues.append((cname, reason_live))
 
         # 3. Compléter par causes amont du graphe 3,45M si rien encore
         if not retenues and not eliminees:
@@ -561,6 +579,9 @@ class EspaceTravailLiaison:
 
         for w in raw_toks:
             _push(w)
+            if "-" in w:
+                for part in w.split("-"):
+                    _push(part)
             if len(w) > 4 and w.endswith(("s", "x")):
                 _push(w[:-1])
             if w in _FR_TO_EN:
@@ -706,7 +727,11 @@ class EspaceTravailLiaison:
             "signe_logique": 1,
             "synthese": prose,
             "faits": [f"{a} <--[{c}]--> {b}" for c, _ex, _tr in top_bridges],
-            "data": {"nb_fiches_1m": len(top_bridges), "fiches": [f"{c} [{tr}]" for c, _ex, tr in top_bridges]},
+            "data": {
+                "nb_fiches_1m": len(top_bridges),
+                "fiches": [f"{c} [{tr}]" for c, _ex, tr in top_bridges],
+                "extraits": [ex for _c, ex, _tr in top_bridges],
+            },
         }
 
     def _chercher_pont_citation_ou_pivot(self, a: str, b: str, toks_a: List[str], toks_b: List[str]) -> Optional[Dict[str, Any]]:
@@ -714,8 +739,8 @@ class EspaceTravailLiaison:
         if self.substrat_2d is None or not hasattr(self.substrat_2d, "sonder_top_k"):
             return None
 
-        hits_a = self.substrat_2d.sonder_top_k(a, top_k=3, seuil=0.40)
-        hits_b = self.substrat_2d.sonder_top_k(b, top_k=3, seuil=0.40)
+        hits_a = self._hits_concept_alignes(a)
+        hits_b = self._hits_concept_alignes(b)
         if not hits_a or not hits_b:
             return None
 
@@ -735,7 +760,11 @@ class EspaceTravailLiaison:
                             "signe_logique": 1,
                             "synthese": prose,
                             "faits": [f"{f.concept} relie {a} et {b}"],
-                            "data": {"nb_fiches_1m": 1, "fiches": [f"{f.concept} [{h.get('tier', 'SEUIL')}]"]},
+                            "data": {
+                                "nb_fiches_1m": 1,
+                                "fiches": [f"{f.concept} [{h.get('tier', 'SEUIL')}]"],
+                                "extraits": [excerpt],
+                            },
                         }
 
         # Palier 5 : Pivot conceptuel rare partagé (A -> Pivot M -> B, df(M) <= 4000 pour zéro coïncidence banale !)
@@ -766,7 +795,12 @@ class EspaceTravailLiaison:
                         "signe_logique": 1,
                         "synthese": prose,
                         "faits": [f"{fa.concept} -> {piv_tok} -> {fb.concept}"],
-                        "data": {"nb_fiches_1m": 2, "pivot": piv_tok, "fiches": [fa.concept, fb.concept]},
+                        "data": {
+                            "nb_fiches_1m": 2,
+                            "pivot": piv_tok,
+                            "fiches": [fa.concept, fb.concept],
+                            "extraits": [ex_a, ex_b],
+                        },
                     }
         return None
 
@@ -917,8 +951,67 @@ class EspaceTravailLiaison:
             re.I,
         )
         if m_rel:
-            r_pont = self.relier_hybride(m_rel.group(1).strip(), m_rel.group(2).strip(), q)
-            if r_pont is not None:
+            a_rel, b_rel = m_rel.group(1).strip(), m_rel.group(2).strip()
+            r_pont = self.relier_hybride(a_rel, b_rel, q)
+            if r_pont is not None and self._pont_ancre(a_rel, b_rel, r_pont):
                 return r_pont
+            return None
 
         return None
+
+    def _toks_concept(self, expr: str) -> List[str]:
+        en = norm_ascii(expr or "").replace("-", " ")
+        return [t for t in re.findall(r"[a-z0-9]{4,}", en) if t not in _STOP_CONCEPTS]
+
+    def _hits_concept_alignes(self, expr: str) -> List[Dict[str, Any]]:
+        if self.substrat_2d is None or not hasattr(self.substrat_2d, "sonder_top_k"):
+            return []
+        hits = self.substrat_2d.sonder_top_k(expr, top_k=6, seuil=0.40) or []
+        toks = self._toks_concept(expr)
+        if not toks:
+            return hits
+        alignes = []
+        for h in hits:
+            f = h.get("fiche")
+            if f is None:
+                continue
+            vert = getattr(f, "vertical", None)
+            txt = vert.all_text() if vert is not None and hasattr(vert, "all_text") else ""
+            blob = norm_ascii(f"{getattr(f, 'concept', '')} {txt}")
+            if len(toks) >= 2:
+                if all(t in blob for t in toks):
+                    alignes.append(h)
+            elif toks[0] in blob:
+                alignes.append(h)
+        return alignes
+
+    def _pont_ancre(self, a: str, b: str, res: Dict[str, Any]) -> bool:
+        """Un pont n'est retenu que si les fiches sources portent vraiment A et B, pas seulement le gabarit de phrase."""
+        mode = str(res.get("mode") or "")
+        # Les ponts causaux BFS directs (graphe causal / hybride / fiches 1M) relient déjà explicitement A -> ... -> B
+        if mode in ("EWLD/PONT_CAUSAL", "EWLD/PONT_FICHES_1M", "EWLD/PONT_HYBRIDE"):
+            return bool(res.get("faits") or res.get("synthese"))
+        fiches = [str(x) for x in ((res.get("data") or {}).get("fiches") or [])]
+        extraits = [str(x) for x in ((res.get("data") or {}).get("extraits") or [])]
+        pivot = str((res.get("data") or {}).get("pivot") or "")
+        synth = str(res.get("synthese") or "")
+        for label in (a, b):
+            if label:
+                synth = re.sub(re.escape(label), " ", synth, flags=re.I)
+        blob = norm_ascii(" ".join(fiches + extraits) + " " + pivot + " " + synth)
+        if not blob.strip():
+            blob = norm_ascii(" ".join(str(x) for x in (res.get("faits") or [])))
+        ta, tb = self._toks_concept(a), self._toks_concept(b)
+        if not ta or not tb:
+            return False
+
+        def _hit(toks: List[str]) -> bool:
+            joined = "".join(toks)
+            blob_j = blob.replace(" ", "").replace("-", "")
+            if joined and joined in blob_j:
+                return True
+            if len(toks) >= 2:
+                return all(t in blob for t in toks) or any(t in blob for t in toks if len(t) >= 7)
+            return toks[0] in blob
+
+        return _hit(ta) and _hit(tb)

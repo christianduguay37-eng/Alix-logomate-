@@ -421,5 +421,13 @@ class CortexISAV3:
         sents = _split_sents_simple(q)
         if not q.endswith("?") and ((len(sents) >= 2 and len(q) >= 160) or (len(sents) >= 3 and len(q) >= 110)):
             return self._reponse_audit(q, auto_detecte=True)
+        # Argument court avec saut conclusif (« donc il faut imposer... »)
+        if (
+            not q.endswith("?")
+            and len(sents) >= 2
+            and len(q) >= 70
+            and re.search(r"\b(?:donc|il\s+faut\s+donc|par\s+consequent)\b", q, re.I)
+        ):
+            return self._reponse_audit(q, auto_detecte=True)
 
         return None

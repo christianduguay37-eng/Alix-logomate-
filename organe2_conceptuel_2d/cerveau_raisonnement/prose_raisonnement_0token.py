@@ -764,7 +764,7 @@ def rediger_refutation_mneg_prose(fiche: Any, brule_declenche: str) -> str:
     if re.match(r"^croire\s+que\b", brule, re.I):
         brule_p = f"Non, c'est faux : on tombe souvent dans le piège de {brule[0].lower() + brule[1:]}."
     elif brule:
-        brule_p = f"Non, c'est faux : {brule[0].lower() + brule[1:]}."
+        brule_p = f"Non, c'est faux de croire que {brule[0].lower() + brule[1:]}."
     else:
         brule_p = "Non, c'est faux."
 
@@ -845,6 +845,13 @@ def epurer_prose_naturelle(texte: str, question: str = "", organe_source: str = 
         flags=re.I,
     )
     out = re.sub(r"\s*\((?:WIKIMEDIA_[A-Z0-9_]+|HAL|DOAJ|arXiv|PubMed|OpenAlex)\)", "", out, flags=re.I)
+    out = re.sub(
+        r"\s*(?:Selon|D'apr[èe]s|Source\s*:)\s+(?:l['’])?(?:encyclop[ée]die\s+)?Wikip[ée]dia[^.\n]*\.?",
+        "",
+        out,
+        flags=re.I,
+    )
+    out = re.sub(r"\s*\[(?:Wikip[ée]dia|Wikipedia|citation needed)[^\]]*\]", "", out, flags=re.I)
 
     # 2. Remplacer les auto-références techniques résiduelles par un français humain naturel
     remplacements = [

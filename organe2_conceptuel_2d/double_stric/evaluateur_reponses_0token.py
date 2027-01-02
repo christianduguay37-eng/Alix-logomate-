@@ -330,7 +330,11 @@ class EvaluateurReponses0Token:
         rep_est_necro_ou_fiction = bool(
             re.search(r"\b(?:hommage\s+a|s'est\s+eteint|roman\s+de\s+la\s+serie|film\s+dramatique|compagnie\s+de\s+(?:nouveau\s+)?cirque|debaguage\s+orthodontique|nee?\s+le\s+\d{1,2})\b", rep_n)
         )
-        fuite_op_brut = "<op_json>" in rep_n or "[calculateur_symbolique_exact" in rep_n
+        # `norm_ascii` efface `<`, `>` et `[` : chercher les fuites sur le texte brut.
+        fuite_op_brut = bool(
+            re.search(r"<\s*OP_JSON\s*>", rep_txt, re.I)
+            or re.search(r"Calculateur_Symbolique_Exact", rep_txt, re.I)
+        )
         hors_sujet_intention = (est_q_pratique_ou_logique and rep_est_necro_ou_fiction) or fuite_op_brut
 
         if st == "ABSTENTION":

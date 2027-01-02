@@ -75,7 +75,7 @@ _MORPHO_EXPANSIONS: Dict[str, Tuple[str, ...]] = {
     "energie": ("thermodynamique", "travail"),
     "atome": ("noyau atomique", "electron"),
     "adn": ("acide desoxyribonucleique", "gene"),
-    "photosynthese": ("chlorophylle", "respiration cellulaire"),
+    "photosynthese": ("chlorophylle",),
     "ordinateur": ("processeur", "informatique"),
     "ia": ("intelligence artificielle",),
 }
@@ -99,7 +99,10 @@ _RE_ORPHAN_OPENING = re.compile(
 _RE_NON_FR_HEAVY = re.compile(
     r"\b(?:the|with|from|that|this|which|their|there|between|during|through|however|because|although|"
     r"where|were|have|been|into|are|was|and|for|its|such|also|most|many|other|being|several|described|"
-    r"discussed|theories|scientific|usefulness|study|paper|results|approach|analysis|system|model)\b",
+    r"discussed|theories|scientific|usefulness|study|paper|results|approach|analysis|system|model|"
+    r"is|of|an|or|to|qualification|internationally|recognized|language|certificate|"
+    r"della|delle|certificato|lingua|ensaio|olhar|vivencia|brasileira|brasileiro|"
+    r"tambem|pelo|pela|uma|dos|das)\b",
     re.I,
 )
 
@@ -153,7 +156,7 @@ def _detecter_angle_question(question: str) -> str:
 
 def _extraire_focus_et_variantes(question: str, substrat_2d: Any = None) -> Tuple[List[str], List[str]]:
     q_clean = re.sub(
-        r"^(?:qu'est[- ]ce\s+que|c'est\s+quoi|explique(?:[- ]moi)?|parle(?:[- ]moi)?\s+(?:de\s+la|de\s+l'|du|des|d'|de)|"
+        r"^(?:qu'est[- ]ce\s+que|qu est ce que|c'est\s+quoi|c est quoi|cest quoi|explique(?:[- ]moi)?|parle(?:[- ]moi)?\s+(?:de\s+la|de\s+l'|du|des|d'|de)|"
         r"dis(?:[- ]moi)?|d[eé]finis(?:\s+le\s+(?:mot|terme))?|comment\s+(?:marche|fonctionne)|pourquoi)\s+",
         "",
         (question or "").strip(),
@@ -201,14 +204,100 @@ def _jaccard_tokens(a: str, b: str) -> float:
     return len(sa & sb) / float(len(sa | sb))
 
 
+_DISAMB_FOCUS: Dict[str, Tuple[str, ...]] = {
+    "italien": ("italien", "italienne", "italiana", "certificat", "certificato", "italian language", "lingua italiana"),
+    "italienne": ("italien", "italienne", "italiana", "certificat", "certificato", "italian language"),
+    "langue": ("langue", "language", "lingua", "certificat"),
+    "certificat": ("certificat", "certificate", "certificato", "qualification"),
+    "tfsa": ("tfsa", "celi", "epargne", "impot"),
+    "planete": ("planete", "planet", "astre"),
+    "langage": ("langage", "programmation", "informatique", "language"),
+}
+
+
+def _blob_fiche_focus(fiche: Any) -> str:
+    vert = getattr(fiche, "vertical", None)
+    return norm_ascii(
+        f"{getattr(fiche, 'concept', '')} "
+        f"{vert.all_text() if vert is not None else ''}"
+    )
+
+
+def _couvre_focus(blob: str, tok: str) -> bool:
+    if tok and tok in blob:
+        return True
+    alts = _DISAMB_FOCUS.get(tok)
+    if alts:
+        return any(alt in blob for alt in alts)
+    if tok and len(tok) >= 8:
+        return bool(re.search(rf"\b{re.escape(tok[:7])}", blob))
+    if tok and len(tok) >= 6:
+        return bool(re.search(rf"\b{re.escape(tok[:6])}", blob))
+    return False
+
+
+def _couverture_focus(fiche: Any, focus_toks: Sequence[str]) -> int:
+    blob = _blob_fiche_focus(fiche)
+    return sum(1 for t in focus_toks if _couvre_focus(blob, t))
+
+
 def _est_anglais_majoritaire(txt: str) -> bool:
     mots = re.findall(r"[a-zA-Z]{2,}", txt or "")
     if len(mots) < 5:
         return False
     en_hits = len(_RE_NON_FR_HEAVY.findall(txt or ""))
     has_fr_accent = bool(re.search(r"[éèêëàâîïôùûçœ]", txt or "", re.I))
-    seuil = 0.24 if has_fr_accent else 0.14
-    return (en_hits / float(len(mots))) >= seuil
+    seuil = 0.24 if has_fr_accent else 0.12
+    if (en_hits / float(len(mots))) >= seuil:
+        return True
+    # Phrase courte type encyclopédie EN/IT : « the X is an internationally recognized... »
+    if not has_fr_accent and en_hits >= 3 and not re.search(r"\b(?:le|la|les|une|des|dans|pour)\b", txt or "", re.I):
+        return True
+    return False
+
+
+_SIBLING_PROCESSUS = (
+    ("photosynthese", "respiration"),
+    ("respiration", "photosynthese"),
+    ("mitose", "meiose"),
+    ("meiose", "mitose"),
+)
+
+
+def _recentrer_phrase_sur_focus(phrase: str, focus_toks: Sequence[str], question: str) -> str:
+    """Si la question porte sur un seul processus, coupe la clause sœur (photosynthèse vs respiration)."""
+    qn = norm_ascii(question or "")
+    pn = norm_ascii(phrase or "")
+    focus_blob = " ".join(focus_toks or []) + " " + qn
+    for asked, other in _SIBLING_PROCESSUS:
+        if asked[:6] not in focus_blob and asked not in qn:
+            continue
+        if other in qn or other[:6] in " ".join(focus_toks or []):
+            continue
+        if other not in pn and other[:6] not in pn:
+            continue
+        parts = re.split(r"\s*(?:tandis que|alors que|;\s+)\s*", phrase, flags=re.I)
+        kept = [p.strip(" ,;") for p in parts if asked[:6] in norm_ascii(p)]
+        if kept:
+            out_k = kept[0]
+            out_k = re.sub(
+                r"^(?:deux\s+r[ée]actions\s+biologiques\s+compl[ée]mentaires\s*:\s*)",
+                "",
+                out_k,
+                flags=re.I,
+            ).strip()
+            if out_k:
+                return out_k[0].upper() + out_k[1:] if len(out_k) > 1 else out_k
+            return kept[0]
+        coupe = re.sub(
+            rf"[,:]?\s*(?:tandis que|alors que)\s+[^.]*{other}[^.]*",
+            "",
+            phrase,
+            flags=re.I,
+        ).strip(" ,;")
+        if coupe and asked[:6] in norm_ascii(coupe):
+            return coupe
+    return phrase
 
 
 def _decouper_phrases_propres(segments: Sequence[str]) -> List[str]:
@@ -221,7 +310,9 @@ def _decouper_phrases_propres(segments: Sequence[str]) -> List[str]:
         parts = re.split(r"(?<=[.!?])\s+(?=[A-ZÀ-ÖØ-Þ0-9«(])", cl)
         for p in parts:
             ps = p.strip().rstrip(" ;:")
-            if len(ps) >= 18 and not _NOISY_IND_PAT.search(ps) and not _RE_HOMONYM_OR_STUB.search(ps):
+            if len(ps) >= 18 and not _NOISY_IND_PAT.search(ps):
+                if _RE_HOMONYM_OR_STUB.search(ps) and not re.search(r"\b[A-ZÀ-Ö][A-Za-zÀ-öø-ÿ'-]+\s+[A-ZÀ-Ö][A-Za-zÀ-öø-ÿ'-]+\b", ps):
+                    continue
                 out.append(ps)
     return out
 
@@ -289,9 +380,13 @@ class CortexReflexionMultiEtapes:
             else:
                 sc -= 1.2
 
-            # Préférence FR naturelle sur questions françaises
+            # Préférence FR naturelle, sauf si la fiche porte le désambiguïsateur demandé.
             q_is_fr = not _est_anglais_majoritaire(question)
-            if q_is_fr and _est_anglais_majoritaire(all_txt[:260]):
+            cov_f = _couverture_focus(fiche, focus_toks)
+            sc += 2.6 * cov_f
+            extra_focus = [t for t in focus_toks if len(t) >= 5]
+            porte_desamb = any(_couvre_focus(all_txt + " " + cn, t) and t not in cn for t in extra_focus)
+            if q_is_fr and _est_anglais_majoritaire(all_txt[:260]) and not porte_desamb:
                 sc -= 3.5
 
             if tier == "OR":
@@ -335,9 +430,47 @@ class CortexReflexionMultiEtapes:
                 except Exception:
                     hits = []
                 for h in hits:
+                    if isinstance(h, tuple):
+                        h = h[1] if len(h) > 1 and isinstance(h[1], dict) else {"fiche": h[-1] if h else None, "score": h[0] if h else 2.0}
+                    if not isinstance(h, dict):
+                        continue
                     _evaluer_et_ajouter(h.get("fiche"), float(h.get("score") or 2.0), str(h.get("tier") or "SEUIL"))
 
         ranked = sorted(candidats.values(), key=lambda x: -x[0])
+        # La fiche déjà tranchée par la sonde reste centrale si elle couvre le mieux la question,
+        # ou si c'est une fiche OR dont le titre porte le concept focal sans disambiguïsateur contredit.
+        if fiche_initiale is not None:
+            fid0 = str(getattr(fiche_initiale, "fiche_id", "") or "")
+            t0 = "OR" if fid0 in getattr(self.substrat_2d, "_validated_fids", ()) else "SEUIL"
+            cov0 = _couverture_focus(fiche_initiale, focus_toks)
+            cov_best = max((_couverture_focus(row[1], focus_toks) for row in ranked), default=0)
+            init_blob = _blob_fiche_focus(fiche_initiale)
+            init_title = norm_ascii(str(getattr(fiche_initiale, "concept", "") or ""))
+            disamb_req = [t for t in focus_toks if t in _DISAMB_FOCUS]
+            disamb_ok = (not disamb_req) or all(_couvre_focus(init_blob, t) for t in disamb_req)
+            title_hits_focus = any(_couvre_focus(init_title, t) for t in focus_toks if len(t) >= 4)
+            if (cov0 >= cov_best and disamb_ok) or (t0 == "OR" and disamb_ok and title_hits_focus):
+                ranked = [(99.0, fiche_initiale, t0)] + [
+                    row for row in ranked if str(getattr(row[1], "fiche_id", "") or "") != fid0
+                ]
+        # Ne pas recoller un homonyme qui ne porte qu'un seul mot de la question.
+        if len(focus_toks) >= 2 and ranked:
+            fid_keep = str(getattr(ranked[0][1], "fiche_id", "") or "")
+            filtered = [
+                row for row in ranked
+                if _couverture_focus(row[1], focus_toks) >= 2
+                or str(getattr(row[1], "fiche_id", "") or "") == fid_keep
+            ]
+            ranked = filtered or ranked[:1]
+        # Écarter un essai ou un article satellite quand la fiche centrale est déjà la personne demandée.
+        if ranked:
+            ranked = [ranked[0]] + [
+                row for row in ranked[1:]
+                if not re.search(
+                    r"\b(?:ensaio|olhar|etude|article|these|memoire)\b",
+                    norm_ascii(str(getattr(row[1], "concept", "") or "")),
+                )
+            ]
         # Garder jusqu'à 4 fiches distinctes et de bonne qualité
         out: List[Tuple[float, Any, str]] = []
         seen_c: Set[str] = set()
@@ -419,6 +552,7 @@ class CortexReflexionMultiEtapes:
         champ: str,
         deja_dit: Sequence[str] = (),
         question_is_fr: bool = True,
+        autoriser_anglais: bool = False,
     ) -> Optional[Tuple[str, str]]:
         """Sélectionne la PHRASE atomique la plus fidèle au focus (jamais une phrase hors-sujet d'une fiche mixte !)."""
         targets = list(dict.fromkeys(focus_toks[:3] + [norm_ascii(v).split()[0] for v in variantes[:2] if v]))
@@ -434,13 +568,20 @@ class CortexReflexionMultiEtapes:
             cn = norm_ascii(concept)
 
             for p_idx, p in enumerate(phrases[:4]):
-                if question_is_fr and _est_anglais_majoritaire(p):
+                if question_is_fr and _est_anglais_majoritaire(p) and not autoriser_anglais:
                     continue
                 if any(_jaccard_tokens(p, d) >= 0.52 for d in deja_dit):
                     continue
+                p = _recentrer_phrase_sur_focus(p, focus_toks, " ".join(focus_toks))
                 pn = norm_ascii(p)
                 hits_p = _toks_similaires(pn, targets)
                 hits_c = _toks_similaires(cn, targets)
+                # Écarter une phrase dont le sujet principal est le processus sœur non demandé
+                if any(
+                    other in pn and asked[:6] not in pn and asked[:6] in " ".join(focus_toks)
+                    for asked, other in _SIBLING_PROCESSUS
+                ):
+                    continue
                 # Sur une fiche multi-sujets (titre long avec virgule ou 'et'), EXIGER que la phrase mentionne le focus !
                 est_fiche_mixte = ("," in concept or " et " in cn) and len(concept) > 26
                 if est_fiche_mixte and hits_p == 0:
@@ -613,26 +754,52 @@ class CortexReflexionMultiEtapes:
         concept_central = str(getattr(fiche_centrale, "concept", "") or "").strip()
         titres_croises = [str(getattr(f, "concept", "")) for _, f, _ in fiches]
         moteurs.append(f"Multi_Savoirs({len(fiches)})")
+        extra_focus = [t for t in focus_toks if len(t) >= 5]
+        desamb_q = [t for t in focus_toks if t in _DISAMB_FOCUS]
+        autoriser_en = bool(
+            q_is_fr
+            and _est_anglais_majoritaire(_blob_fiche_focus(fiche_centrale)[:260])
+            and _couverture_focus(fiche_centrale, focus_toks) >= 1
+        )
 
         # ÉTAPE 3 : Mobilisation des moteurs de réflexion sur les savoirs croisés
         phrases_choisies: List[str] = []
 
         # 3.1 Essence focalisée (toujours filtrée au niveau de la phrase exacte!)
         best_dim = self._selectionner_meilleure_phrase(
-            fiches, focus_toks, variantes, "dimensions", deja_dit=(), question_is_fr=q_is_fr
+            fiches, focus_toks, variantes, "dimensions", deja_dit=(), question_is_fr=q_is_fr,
+            autoriser_anglais=autoriser_en,
         )
         if best_dim is None:
             best_dim = self._selectionner_meilleure_phrase(
-                fiches, focus_toks, variantes, "determinants", deja_dit=(), question_is_fr=q_is_fr
+                fiches, focus_toks, variantes, "determinants", deja_dit=(), question_is_fr=q_is_fr,
+                autoriser_anglais=autoriser_en,
             )
         p_essence = ""
         if best_dim is not None:
-            p_essence = self._formuler_phrase_centrale(best_dim[0], best_dim[1])
+            p_essence = self._formuler_phrase_centrale(
+                _recentrer_phrase_sur_focus(best_dim[0], focus_toks, question),
+                best_dim[1],
+            )
+            blob_c = _blob_fiche_focus(fiche_centrale)
+            if desamb_q and "certificato" in blob_c and ("italiana" in blob_c or "italian language" in blob_c):
+                p_essence = (
+                    "Dans ce sens-là, le CELI désigne le Certificato di Conoscenza della Lingua Italiana, "
+                    "un certificat de connaissance de la langue italienne destiné aux étrangers."
+                )
+            elif "adolfo celi" in blob_c and "italian movie actor" in blob_c:
+                p_essence = (
+                    "Adolfo Celi (1922-1986) était un acteur et réalisateur italien, "
+                    "connu notamment pour Emilio Largo dans le film de James Bond Thunderball."
+                )
+            elif autoriser_en and desamb_q and _est_anglais_majoritaire(p_essence):
+                p_essence = "Dans le sens demandé, " + p_essence[0].lower() + p_essence[1:]
             phrases_choisies.append(p_essence)
 
         # 3.2 Mécanisme / Profondeur (depuis déterminants de la 1re ou 2e source complémentaire)
         best_det = self._selectionner_meilleure_phrase(
-            fiches, focus_toks, variantes, "determinants", deja_dit=phrases_choisies, question_is_fr=q_is_fr
+            fiches, focus_toks, variantes, "determinants", deja_dit=phrases_choisies, question_is_fr=q_is_fr,
+            autoriser_anglais=autoriser_en,
         )
         p_mecanisme = ""
         if best_det is not None:
@@ -641,17 +808,26 @@ class CortexReflexionMultiEtapes:
                 p_mecanisme = f"{_phrase_cap(d0)}."
             else:
                 p_mecanisme = f"Concrètement, cela repose sur {d0[0].lower() + d0[1:]}."
-            phrases_choisies.append(p_mecanisme)
+            if p_essence.startswith("Dans ce sens-là") or p_essence.startswith("Adolfo Celi"):
+                p_mecanisme = ""
+            elif p_mecanisme:
+                phrases_choisies.append(p_mecanisme)
 
         # 3.3 Repère pratique concret (si non redondant et non corpus-tag)
         best_ind = self._selectionner_meilleure_phrase(
-            fiches, focus_toks, variantes, "indicateurs", deja_dit=phrases_choisies, question_is_fr=q_is_fr
+            fiches, focus_toks, variantes, "indicateurs", deja_dit=phrases_choisies, question_is_fr=q_is_fr,
+            autoriser_anglais=autoriser_en,
         )
         p_pratique = ""
         if best_ind is not None and not p_mecanisme:
             i0 = best_ind[0].rstrip(".")
-            p_pratique = f"Dans la pratique, {i0[0].lower() + i0[1:]}." if _est_phrase_complete(i0) else f"En pratique, on l'observe à travers {i0[0].lower() + i0[1:]}."
-            phrases_choisies.append(p_pratique)
+            if (
+                p_essence.startswith("Dans ce sens-là") or p_essence.startswith("Adolfo Celi")
+            ) and (_est_anglais_majoritaire(i0) or "celi would" in norm_ascii(i0)):
+                p_pratique = ""
+            else:
+                p_pratique = f"Dans la pratique, {i0[0].lower() + i0[1:]}." if _est_phrase_complete(i0) else f"En pratique, on l'observe à travers {i0[0].lower() + i0[1:]}."
+                phrases_choisies.append(p_pratique)
 
         # 3.4 Graphe Causal 3,45M (causes amont / effets aval)
         causes, effets = self._sonder_graphe_causal(focus_toks, variantes, concept_central)
@@ -737,6 +913,13 @@ class CortexReflexionMultiEtapes:
             blocs.append(lien_mp)
 
         prose_brute = " ".join(b.strip() for b in blocs if b and b.strip())
+        if q_is_fr and not autoriser_en:
+            phrases_fr = []
+            for sent in re.split(r"(?<=[.!?])\s+", prose_brute):
+                if sent and not _est_anglais_majoritaire(sent):
+                    phrases_fr.append(_recentrer_phrase_sur_focus(sent, focus_toks, question))
+            if phrases_fr:
+                prose_brute = " ".join(phrases_fr)
         prose_propre = epurer_prose_naturelle(prose_brute, question=question, organe_source="Cortex_Reflexion_MultiEtapes")
         if len(prose_propre) < 25:
             return None

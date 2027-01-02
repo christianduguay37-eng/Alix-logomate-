@@ -218,7 +218,7 @@ def main() -> None:
                 assert out["tokens_amont"] == 0 and mb.get("tokens_bouche", 0) == 0, (label, out)
                 assert out["statut"] == "PROUVE" and out["organe_source"].startswith("Memoire_Procedurale_Mmap/"), (label, out["organe_source"])
                 assert must.lower() in out["reponse"].lower(), f"Manque « {must} » dans {label}:\n{out['reponse']}"
-                assert "INTERDITS (Règle du Feu M-)" in out["reponse"], f"Manque garde M- dans {label}"
+                assert "À ne pas faire" in out["reponse"], f"Manque garde M- dans {label}"
                 assert mb.get("psi_ok", True), (label, mb)
                 n3_ok += 1
 

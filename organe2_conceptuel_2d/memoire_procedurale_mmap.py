@@ -110,26 +110,28 @@ class ProcedureOperationnelle:
         )
 
     def format_execution(self) -> str:
-        """Formate la procédure de manière directement exécutable sous pression."""
-        lines = [f"PROCÉDURE [{self.tier} · {self.domaine}] — {self.titre}"]
+        """Formule la procédure en prose opérationnelle, sans étiquette interne."""
+        titre = (self.titre or "cette situation").strip().rstrip(".")
+        lines = [f"Voici une marche à suivre : {titre}."]
         if self.prerequis:
-            lines.append("Prérequis : " + " ; ".join(self.prerequis))
-        lines.append("Étapes :")
-        for i, et in enumerate(self.etapes, 1):
-            clean_et = re.sub(r"^\d+[\.)]\s*", "", et).strip()
-            lines.append(f"  {i}. {clean_et}")
+            lines.append("Avant de commencer : " + " ; ".join(self.prerequis) + ".")
+        if self.etapes:
+            lines.append("Ensuite :")
+            for i, et in enumerate(self.etapes, 1):
+                clean_et = re.sub(r"^\d+[\.)]\s*", "", et).strip()
+                lines.append(f"{i}. {clean_et}")
         if self.verifications:
-            lines.append("Contrôles / Mesures :")
+            lines.append("Pour vérifier que c'est réglé :")
             for v in self.verifications:
-                lines.append(f"  - {v}")
+                lines.append(f"- {v}")
         if self.branches_si_alors:
-            lines.append("Arbre de décision (SI -> ALORS) :")
+            lines.append("Selon le cas :")
             for b in self.branches_si_alors:
-                lines.append(f"  - {b}")
+                lines.append(f"- {b}")
         if self.interdits_mneg:
-            lines.append("INTERDITS (Règle du Feu M-) :")
+            lines.append("À ne pas faire :")
             for m in self.interdits_mneg:
-                lines.append(f"  - {m}")
+                lines.append(f"- {m}")
         return "\n".join(lines)
 
 

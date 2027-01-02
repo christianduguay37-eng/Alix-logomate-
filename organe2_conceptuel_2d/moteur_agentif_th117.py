@@ -66,6 +66,10 @@ _RE_MISSION_READ_FILE = re.compile(
     r"\b(?:lis|lire|ouvre|affiche|resume|r[ée]sume|inspecte|examine)\b.{0,45}\b(?:fichier|[A-Za-z0-9_.-]+\.(?:md|txt|py|js|json|csv|html|css|log|yaml)|[A-Za-z]:\\)",
     re.I,
 )
+_RE_MISSION_COMPOSITE_LIRE_BIAIS_MAIL = re.compile(
+    r"\b(?:lis|lire|ouvre)\b.{0,80}\b(?:biais|angles?\s+morts?|affirmations?|survente|exag[eé]r)\b.{0,80}\b(?:courriel|e-?mail|mail|message)\b",
+    re.I | re.S,
+)
 _RE_MISSION_FIND_FILE = re.compile(
     r"\b(?:cherche|trouve|localise|recherche)\b.{0,35}\b(?:le\s+fichier|les\s+fichiers|fichier|[A-Za-z0-9_*.-]+\.(?:md|txt|py|js|json|csv|html|css))\b",
     re.I,
@@ -584,6 +588,87 @@ class MoteurAgentifTH117:
             details={"etapes": [e.__dict__ for e in etapes], "fichier": str(resolved), "nb_lignes": nb_lignes},
         )
 
+    def mission_lire_biais_courriel(self, cible: str) -> RapportMissionAgentive:
+        """Lit un fichier, relève les affirmations trop absolues, puis rédige un courriel. N'écrit rien sur disque."""
+        t0 = time.perf_counter()
+        lu = self.mission_lire_et_resumer_fichier(cible, nb_points=4)
+        etapes = list(lu.etapes)
+        if lu.statut != "OK":
+            return lu
+
+        resolved = pathlib.Path(str((lu.details or {}).get("fichier") or cible))
+        try:
+            raw_txt = resolved.read_text(encoding="utf-8", errors="replace")
+        except Exception:
+            raw_txt = lu.synthese
+
+        biais: List[str] = []
+        motifs = (
+            (r"\b(?:z[ée]ro|aucun|jamais|toujours|infaillible|parfait|100\s*%|100,0\s*%|sans\s+exception)\b", "affirmation absolue"),
+            (r"\b(?:r[ée]volutionn|souverain|post-llm|0-transformer|z[ée]ro hallucination)\b", "vocabulaire de survente"),
+            (r"\b(?:prouv[ée]|exact|scell[ée])\b.{0,40}\b(?:100|99|9[0-9])", "score présenté comme preuve close"),
+        )
+        in_code = False
+        for line in raw_txt.splitlines():
+            ls = line.strip()
+            if ls.startswith("```"):
+                in_code = not in_code
+                continue
+            if in_code or not ls or ls.startswith(("|", "---", "![", "<", "#!/", "#")):
+                continue
+            clean = re.sub(r"[*_`]+", "", ls)
+            if len(clean) < 28:
+                continue
+            for pat, label in motifs:
+                if re.search(pat, clean, re.I):
+                    extrait = clean[:180] + ("…" if len(clean) > 180 else "")
+                    item = f"{label} : « {extrait} »"
+                    if item not in biais:
+                        biais.append(item)
+                    break
+            if len(biais) >= 5:
+                break
+
+        etapes.append(EtapeMission(len(etapes) + 1, "relever_biais", "OK", f"{len(biais)} point(s)"))
+        nom = resolved.name
+        if biais:
+            corps_biais = "\n".join(f"- {b}" for b in biais)
+            constat = (
+                f"Dans {nom}, plusieurs formulations ferment trop vite la discussion : "
+                f"absolus, scores présentés comme acquis, ou vocabulaire de rupture."
+            )
+        else:
+            corps_biais = "- Je n'ai pas relevé d'absolu flagrant dans les premières pages lues."
+            constat = f"Dans {nom}, le ton reste surtout descriptif sur les passages lus."
+
+        courriel = (
+            f"Objet : Lecture de {nom} — points à recouper\n\n"
+            f"Bonjour,\n\n"
+            f"J'ai lu {nom}. {constat}\n\n"
+            f"{corps_biais}\n\n"
+            f"Je propose de recouper chaque chiffre et chaque absolu avec la preuve brute avant de s'en servir comme argument.\n\n"
+            f"Alix"
+        )
+        etapes.append(EtapeMission(len(etapes) + 1, "rediger_courriel", "OK", "brouillon sans écriture disque"))
+        dt = round((time.perf_counter() - t0) * 1000.0, 2)
+        synthese = (
+            f"J'ai lu {nom}, relevé les biais, puis rédigé le courriel.\n\n"
+            f"{courriel}"
+        )
+        return RapportMissionAgentive(
+            mission="LIRE_BIAIS_COURRIEL",
+            statut="OK",
+            etapes=etapes,
+            synthese=synthese,
+            elapsed_ms=dt,
+            details={
+                "etapes": [e.__dict__ for e in etapes],
+                "fichier": str(resolved),
+                "biais": biais,
+                "courriel": courriel,
+            },
+        )
+
     # ------------------------------------------------------------------
     # MISSION 8 : PRÉPARER UNE ACTION SENSIBLE SOUS APPROBATION TH117 (`write_doc` / `run_python`)
     # ------------------------------------------------------------------
@@ -704,6 +789,14 @@ class MoteurAgentifTH117:
                     cible_find = m_kw.group(1).strip(" '\",.;:?!")
             if cible_find:
                 return self.mission_chercher_fichier(cible_find, racine=(m_p.group(1).strip(" .,;?!") if m_p else None))
+
+        # 5-bis. Mission composite : lire → repérer les biais → rédiger un courriel (sans s'arrêter au premier geste)
+        if _RE_MISSION_COMPOSITE_LIRE_BIAIS_MAIL.search(raw):
+            m_p = _RE_PATH_WIN.search(raw)
+            m_f = _RE_FILENAME.search(raw)
+            cible_f = m_p.group(1).strip(" .,;?!") if m_p else (m_f.group(1) if m_f else "")
+            if cible_f:
+                return self.mission_lire_biais_courriel(cible_f)
 
         # 6. Lecture + Résumé de fichier en N points (`find_file` + `read_file` + synthèse extractive)
         if _RE_MISSION_READ_FILE.search(raw):
